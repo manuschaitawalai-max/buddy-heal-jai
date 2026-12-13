@@ -623,6 +623,99 @@
         }
       },
       "required": ["anonId", "eventType", "dateKey", "weekKey", "monthKey", "timeTh", "syncedToSheets", "createdAt"]
+    },
+    "AppUserStatSnapshot": {
+      "title": "AppUserStatSnapshot",
+      "description": "Write-only statistics snapshot for @bcn.ac.th application users stored in Firestore for research analytics.",
+      "type": "object",
+      "properties": {
+        "userKey": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 11,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9._%+-]+@bcn\\.ac\\.th$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "eventKind": {
+          "type": "string",
+          "enum": ["profile", "mood", "stress_pre", "stress_post", "assessment", "feedback"]
+        },
+        "pdpaAccepted": { "type": "boolean" },
+        "pdpaAcceptedAt": { "type": "number" },
+        "pdpaVersion": { "type": "string", "maxLength": 20 },
+        "userNeeds": { "type": "array" },
+        "lastStressTier": { "type": "string", "enum": ["normal", "moderate", "high", ""] },
+        "points": { "type": "number" },
+        "healingActivities": { "type": "number" },
+        "mindQuestCompletedGames": { "type": "array" },
+        "mindQuestUnlockedStage": { "type": "number" },
+        "mindQuestPuthoCycles": { "type": "number" },
+        "mindQuestScore": { "type": "number" },
+        "challenge21CompletedCount": { "type": "number" },
+        "challenge21SkippedCount": { "type": "number" },
+        "weeklyQuestWeeks": { "type": "array" },
+        "unlockedCert": { "type": "boolean" },
+        "preferredMethod": { "type": "string", "maxLength": 160 },
+        "deviceType": { "type": "string", "maxLength": 40 },
+        "browserType": { "type": "string", "maxLength": 40 },
+        "userAgentSummary": { "type": "string", "maxLength": 120 },
+        "dailyPreTestDateKey": { "type": "string", "maxLength": 20 },
+        "latestMoodKey": { "type": "string", "maxLength": 24 },
+        "latestMoodEmoji": { "type": "string", "maxLength": 16 },
+        "latestMoodLabel": { "type": "string", "maxLength": 60 },
+        "latestMoodScore": { "type": "number" },
+        "latestMoodNote": { "type": "string", "maxLength": 1000 },
+        "latestMoodAt": { "type": "number" },
+        "moodCount": { "type": "number" },
+        "moodAvgScore": { "type": "number" },
+        "preStressScore": { "type": "number" },
+        "preStressTier": { "type": "string", "maxLength": 20 },
+        "preStressSafety": { "type": "number" },
+        "preStressAt": { "type": "number" },
+        "postStressScore": { "type": "number" },
+        "postStressTier": { "type": "string", "maxLength": 20 },
+        "postStressSafety": { "type": "number" },
+        "postStressAt": { "type": "number" },
+        "stressDiff": { "type": "number" },
+        "a2PreTotal": { "type": "number" },
+        "a2PostTotal": { "type": "number" },
+        "a3Total": { "type": "number" },
+        "researchTotal": { "type": "number" },
+        "latestFeedbackRole": { "type": "string", "maxLength": 80 },
+        "latestFeedbackScore": { "type": "number" },
+        "latestFeedbackIssue": { "type": "string", "maxLength": 40 },
+        "latestFeedbackComment": { "type": "string", "maxLength": 1500 },
+        "lastActiveAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userKey",
+        "email",
+        "name",
+        "eventKind",
+        "pdpaAccepted",
+        "pdpaAcceptedAt",
+        "pdpaVersion",
+        "points",
+        "healingActivities",
+        "preStressScore",
+        "postStressScore",
+        "stressDiff",
+        "moodCount",
+        "moodAvgScore",
+        "lastActiveAt",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -673,6 +766,10 @@
     "/anonStatsEvents/{eventId}": {
       "schema": { "$ref": "#/entities/AnonStatsEvent" },
       "description": "Strictly non-PII anonymous usage telemetry events for the shareable public analytics backoffice and Google Sheets sync; mutations/deletes restricted to verified admins."
+    },
+    "/appUserStats/{statId}": {
+      "schema": { "$ref": "#/entities/AppUserStatSnapshot" },
+      "description": "Write-only statistics snapshots for @bcn.ac.th application users; readable and deletable strictly by verified admins."
     }
   }
 }

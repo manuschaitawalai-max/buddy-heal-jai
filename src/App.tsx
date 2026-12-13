@@ -19,6 +19,7 @@ import {
   deleteCloudAccountCompletely,
   deleteJournalFromCloud,
   ensureCloudUserProfile,
+  isAppEmailUser,
   loadUserCloudState,
   loginWithEmailFirebase,
   registerWithEmailFirebase,
@@ -27,12 +28,13 @@ import {
   saveAssessmentToCloud,
   saveChallengeDayToCloud,
   sendPasswordResetFirebase,
-  signInStudentWithGoogle,
   signOutFirebase,
   subscribeAuth,
+  syncAppUserStatsToCloud,
   syncMissingSubcollectionsToCloud,
   testFirestoreConnection,
   verifyPasswordResetCodeFirebase,
+  type AppUserStatEventKind,
 } from './services/firebase';
 import {
   trackActivityEvent,
@@ -80,7 +82,8 @@ import {
   hashPasswordText,
   hasMeaningfulProgress,
   is21DayCycleComplete,
-  isBcnCollegeEmail,
+  isDefaultPlaceholderName,
+  isUniversityEmail,
   mergeRicherState,
   normalizeWeeklyQuestWeeks,
 } from './utils/helpers';
@@ -239,26 +242,59 @@ export default function App() {
     return next;
   }, []);
 
-  const syncCloudSafe = useCallback(async (task: (uid: string) => Promise<void>) => {
-    const user = auth.currentUser;
-    if (!user) return;
-    setSyncStatus('saving');
-    setSyncMessage('☁️ กำลังบันทึกคลาวด์...');
-    try {
-      await task(user.uid);
-      setSyncStatus('saved');
-      setSyncMessage('☁️ ซิงค์คลาวด์สำเร็จ');
-    } catch (err) {
-      console.error('Cloud sync failed:', err);
-      setSyncStatus('offline');
-      setSyncMessage('💾 บันทึกในเครื่องแล้ว (รอซิงค์)');
-    }
-  }, []);
+  const syncCloudSafe = useCallback(
+    async (
+      task: (uid: string) => Promise<void>,
+      statFallback?: {
+        state: AppState;
+        eventKind?: AppUserStatEventKind;
+        mood?: MoodEntry;
+        feedback?: UserTestFeedback;
+      }
+    ) => {
+      const user = auth.currentUser;
+      const curState = statFallback?.state ?? appStateRef.current;
+      if (user) {
+        setSyncStatus('saving');
+        setSyncMessage('☁️ กำลังบันทึกคลาวด์...');
+        try {
+          await task(user.uid);
+          setSyncStatus('saved');
+          setSyncMessage('☁️ ซิงค์คลาวด์สำเร็จ');
+        } catch (err) {
+          console.error('Cloud sync failed:', err);
+          setSyncStatus('offline');
+          setSyncMessage('💾 บันทึกในเครื่องแล้ว (รอซิงค์)');
+        }
+        return;
+      }
+
+      if (curState.student.loggedIn && isUniversityEmail(curState.student.username)) {
+        setSyncStatus('saving');
+        setSyncMessage('☁️ กำลังบันทึกสถิติลงฐานข้อมูล...');
+        try {
+          await syncAppUserStatsToCloud(curState, statFallback?.eventKind ?? 'profile', {
+            mood: statFallback?.mood,
+            feedback: statFallback?.feedback,
+          });
+          setSyncStatus('saved');
+          setSyncMessage('☁️ บันทึกสถิติลงฐานข้อมูลแล้ว');
+        } catch (err) {
+          console.error('App user stats sync failed:', err);
+          setSyncStatus('offline');
+          setSyncMessage('💾 บันทึกในเครื่องแล้ว (รอซิงค์)');
+        }
+      }
+    },
+    []
+  );
 
   const syncWithFirebaseUser = useCallback((fbUser: FirebaseUser): Promise<void> => {
     const run = async () => {
-      const isGoogle = fbUser.providerData.some((pd) => pd.providerId === 'google.com');
-      const provider: 'google' | 'email' = isGoogle ? 'google' : 'email';
+      if (!isAppEmailUser(fbUser)) {
+        return;
+      }
+      const provider = 'email' as const;
       const cur = appStateRef.current;
 
       const emailKey = (fbUser.email || cur.student.username || '').trim().toLowerCase();
@@ -286,10 +322,9 @@ export default function App() {
         baseSource = cur;
       }
 
-      const existingChosenName =
-        baseSource.student.name && baseSource.student.name !== DEFAULT_STUDENT_NAME
-          ? baseSource.student.name.trim()
-          : (fbUser.displayName || '').trim();
+      const existingChosenName = !isDefaultPlaceholderName(baseSource.student.name)
+        ? baseSource.student.name.trim()
+        : (fbUser.displayName || '').trim();
       const handleName =
         existingChosenName ||
         (emailKey ? emailKey.split('@')[0] : DEFAULT_STUDENT_NAME);
@@ -378,6 +413,10 @@ export default function App() {
           appStateRef.current = restored;
           setAppState(restored);
           persistLocalState(restored);
+          if (isUniversityEmail(restored.student.username)) {
+            setSyncStatus('saved');
+            setSyncMessage('☁️ บันทึกสถิติลงฐานข้อมูลแล้ว');
+          }
           return;
         }
       }
@@ -398,7 +437,7 @@ export default function App() {
       setIsAdminRoute(isAdminPathRequested());
     };
     const handleOnline = () => {
-      if (auth.currentUser && !isAdminRouteRef.current) {
+      if (auth.currentUser && isAppEmailUser(auth.currentUser) && !isAdminRouteRef.current) {
         void syncWithFirebaseUser(auth.currentUser);
       }
     };
@@ -505,11 +544,14 @@ export default function App() {
       showToast('💖', `+15 คะแนนพลังใจ: บันทึกอารมณ์ "${entry.label}"`);
       trackActivityEvent('mood', `${entry.label} (${entry.score}/5)`);
 
-      void syncCloudSafe(async (uid) => {
-        await ensureCloudUserProfile(uid, next);
-        await addMoodToCloud(uid, entry);
-        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
-      });
+      void syncCloudSafe(
+        async (uid) => {
+          await ensureCloudUserProfile(uid, next);
+          await addMoodToCloud(uid, entry);
+          if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+        },
+        { state: next, eventKind: 'mood', mood: entry }
+      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -523,16 +565,19 @@ export default function App() {
       }));
       soundEngine.playChime(next.soundEnabled);
       showToast('🧪', 'บันทึกผลประเมินตามเกณฑ์งานวิจัยแล้ว (+10 คะแนน)');
-      void syncCloudSafe(async (uid) => {
-        await ensureCloudUserProfile(uid, next);
-        await saveAssessmentToCloud(uid, 'research', {
-          kind: 'research_5',
-          answers,
-          total,
-          average: Number((total / answers.length).toFixed(2)),
-          timestamp: Date.now(),
-        });
-      });
+      void syncCloudSafe(
+        async (uid) => {
+          await ensureCloudUserProfile(uid, next);
+          await saveAssessmentToCloud(uid, 'research', {
+            kind: 'research_5',
+            answers,
+            total,
+            average: Number((total / answers.length).toFixed(2)),
+            timestamp: Date.now(),
+          });
+        },
+        { state: next, eventKind: 'assessment' }
+      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1001,21 +1046,24 @@ export default function App() {
         `${phase === 'pre' ? 'Pre-test' : 'Post-test'} T-PSS-10 (${score}/40)`
       );
 
-      void syncCloudSafe(async (uid) => {
-        await ensureCloudUserProfile(uid, next);
-        await saveAssessmentToCloud(uid, phase === 'pre' ? 'stress_pre' : 'stress_post', {
-          kind: phase === 'pre' ? 'stress_pre' : 'stress_post',
-          answers: record.answers,
-          total: score,
-          average: Number((score / 10).toFixed(2)),
-          extraScore: safety,
-          tierLabel: tierMeta.thaiLabel.slice(0, 120),
-          needs: cleanNeeds,
-          timestamp: now,
-        });
-        await addStressLogToCloud(uid, record);
-        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
-      });
+      void syncCloudSafe(
+        async (uid) => {
+          await ensureCloudUserProfile(uid, next);
+          await saveAssessmentToCloud(uid, phase === 'pre' ? 'stress_pre' : 'stress_post', {
+            kind: phase === 'pre' ? 'stress_pre' : 'stress_post',
+            answers: record.answers,
+            total: score,
+            average: Number((score / 10).toFixed(2)),
+            extraScore: safety,
+            tierLabel: tierMeta.thaiLabel.slice(0, 120),
+            needs: cleanNeeds,
+            timestamp: now,
+          });
+          await addStressLogToCloud(uid, record);
+          if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+        },
+        { state: next, eventKind: phase === 'pre' ? 'stress_pre' : 'stress_post' }
+      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1028,10 +1076,13 @@ export default function App() {
       }));
       soundEngine.playChime(next.soundEnabled);
       showToast('🧪', 'บันทึกผลการทดลองใช้งานจริง (UAT) เรียบร้อยแล้ว');
-      void syncCloudSafe(async (uid) => {
-        await ensureCloudUserProfile(uid, next);
-        await addTestFeedbackToCloud(uid, fb);
-      });
+      void syncCloudSafe(
+        async (uid) => {
+          await ensureCloudUserProfile(uid, next);
+          await addTestFeedbackToCloud(uid, fb);
+        },
+        { state: next, eventKind: 'feedback', feedback: fb }
+      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1112,17 +1163,20 @@ export default function App() {
         }`
       );
 
-      void syncCloudSafe(async (uid) => {
-        await ensureCloudUserProfile(uid, next);
-        await saveAssessmentToCloud(uid, record.phase === 'pre' ? 'a2_pre' : 'a2_post', {
-          kind: record.phase === 'pre' ? 'a2_pre' : 'a2_post',
-          answers: record.answers,
-          total: record.total,
-          average: record.mean,
-          timestamp: record.timestamp,
-        });
-        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
-      });
+      void syncCloudSafe(
+        async (uid) => {
+          await ensureCloudUserProfile(uid, next);
+          await saveAssessmentToCloud(uid, record.phase === 'pre' ? 'a2_pre' : 'a2_post', {
+            kind: record.phase === 'pre' ? 'a2_pre' : 'a2_post',
+            answers: record.answers,
+            total: record.total,
+            average: record.mean,
+            timestamp: record.timestamp,
+          });
+          if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+        },
+        { state: next, eventKind: 'assessment' }
+      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1144,17 +1198,20 @@ export default function App() {
       soundEngine.playChime(next.soundEnabled);
       showToast('🌟', 'บันทึกแบบประเมินที่ 3 หลังใช้นวัตกรรมแล้ว (+20 คะแนน)');
 
-      void syncCloudSafe(async (uid) => {
-        await ensureCloudUserProfile(uid, next);
-        await saveAssessmentToCloud(uid, 'a3_post', {
-          kind: 'a3_post',
-          answers: result.answers,
-          total: result.total,
-          average: result.mean,
-          timestamp: result.timestamp,
-        });
-        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
-      });
+      void syncCloudSafe(
+        async (uid) => {
+          await ensureCloudUserProfile(uid, next);
+          await saveAssessmentToCloud(uid, 'a3_post', {
+            kind: 'a3_post',
+            answers: result.answers,
+            total: result.total,
+            average: result.mean,
+            timestamp: result.timestamp,
+          });
+          if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+        },
+        { state: next, eventKind: 'assessment' }
+      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1259,15 +1316,20 @@ export default function App() {
   }, [commitLocalState, showToast, syncCloudSafe]);
 
   // --- AUTH MODAL HANDLERS ---
+  const isProviderDisabledError = (err: unknown): boolean => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    return code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation';
+  };
+
   const mapFirebaseAuthError = (err: unknown): string => {
     const code =
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: unknown }).code || '')
         : '';
     switch (code) {
-      case 'auth/operation-not-allowed':
-      case 'auth/admin-restricted-operation':
-        return '__OPERATION_NOT_ALLOWED__';
       case 'auth/email-already-in-use':
         return 'อีเมลนี้เคยสมัครสมาชิกไว้แล้ว กรุณาเปลี่ยนไปแท็บ “เข้าสู่ระบบ” หรือกด “ลืมรหัสผ่าน?” ค่ะ';
       case 'auth/invalid-email':
@@ -1277,15 +1339,11 @@ export default function App() {
       case 'auth/user-not-found':
       case 'auth/wrong-password':
       case 'auth/invalid-credential':
-        return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง (หากยังไม่เคยสมัครบนระบบคลาวด์ ให้เลือกแท็บ “สมัครสมาชิกใหม่” ค่ะ)';
+        return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง (หากยังไม่เคยสมัคร ให้เลือกแท็บ “สมัครสมาชิกใหม่” ค่ะ)';
       case 'auth/too-many-requests':
         return 'มีการลองมากเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้งค่ะ';
       case 'auth/network-request-failed':
         return 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่ค่ะ';
-      case 'auth/popup-closed-by-user':
-        return 'ยกเลิกการเข้าสู่ระบบด้วย Google แล้วค่ะ';
-      case 'auth/popup-blocked':
-        return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปแล้วลองอีกครั้งค่ะ';
       default:
         return 'ไม่สามารถดำเนินการเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้งค่ะ';
     }
@@ -1306,15 +1364,50 @@ export default function App() {
       pdpaAccepted: boolean;
     }): Promise<string | null> => {
       const cleanEmail = email.trim().toLowerCase();
-      if (!cleanEmail) return 'กรุณากรอกอีเมลวิทยาลัย @bcn.ac.th ของคุณค่ะ';
-      if (!isBcnCollegeEmail(cleanEmail)) {
-        return 'กรุณาใช้อีเมลของวิทยาลัย (@bcn.ac.th) เท่านั้นค่ะ';
+      if (!cleanEmail) return 'กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ';
+      if (!isUniversityEmail(cleanEmail)) {
+        return 'กรุณาใช้อีเมล @bcn.ac.th เท่านั้นค่ะ';
       }
 
       const accounts = loadLocalAccounts();
       const key = cleanEmail;
       const cleanUsername = (username || '').trim();
       const handleName = cleanUsername || cleanEmail.split('@')[0] || DEFAULT_STUDENT_NAME;
+
+      const completeDatabaseTrackedEntry = async (
+        targetState: AppState,
+        pwdHash: string,
+        toastMsg: string
+      ) => {
+        accounts[key] = {
+          username: cleanEmail,
+          uid: targetState.student.uid || `local_${key}`,
+          passwordHash: pwdHash,
+          createdAt: accounts[key]?.createdAt || Date.now(),
+          updatedAt: Date.now(),
+          appState: targetState,
+        };
+        saveLocalAccounts(accounts);
+        appStateRef.current = targetState;
+        setAppState(targetState);
+        persistLocalState(targetState);
+        if (hasCompletedTodayPreTest(targetState)) {
+          setCurrentView('home');
+        }
+        setAuthModalOpen(false);
+        setSyncStatus('saving');
+        setSyncMessage('☁️ กำลังบันทึกสถิติลงฐานข้อมูล...');
+        void syncAppUserStatsToCloud(targetState, 'profile')
+          .then(() => {
+            setSyncStatus('saved');
+            setSyncMessage('☁️ บันทึกสถิติลงฐานข้อมูลแล้ว');
+          })
+          .catch(() => {
+            setSyncStatus('offline');
+            setSyncMessage('💾 บันทึกในเครื่องแล้ว (รอซิงค์)');
+          });
+        showToast('☁️', toastMsg);
+      };
 
       if (mode === 'login') {
         if (!password || password.length < 6) {
@@ -1330,6 +1423,71 @@ export default function App() {
           );
           return null;
         } catch (err) {
+          if (isProviderDisabledError(err)) {
+            const foundLocal = accounts[key];
+            const pwdHash = await hashPasswordText(password);
+            if (foundLocal) {
+              if (foundLocal.passwordHash && foundLocal.passwordHash !== pwdHash) {
+                return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
+              }
+              const restored: AppState = mergeRicherState(
+                foundLocal.appState,
+                appStateRef.current.student.loggedIn ? null : appStateRef.current
+              );
+              restored.student.loggedIn = true;
+              restored.student.username = cleanEmail;
+              restored.student.name = !isDefaultPlaceholderName(restored.student.name)
+                ? restored.student.name
+                : handleName;
+              restored.student.studentId = '';
+              restored.student.year = '';
+              restored.student.ward = '';
+              restored.student.authProvider = 'local';
+              if (pdpaAccepted && !restored.pdpaConsent.accepted) {
+                restored.pdpaConsent = {
+                  accepted: true,
+                  acceptedAt: Date.now(),
+                  version: '1.0',
+                };
+              }
+              await completeDatabaseTrackedEntry(
+                restored,
+                foundLocal.passwordHash || pwdHash,
+                `ยินดีต้อนรับกลับมาค่ะ ${restored.student.name}`
+              );
+              return null;
+            }
+
+            const baseSource = hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
+              ? { ...appStateRef.current }
+              : createDefaultState();
+            const nextState: AppState = {
+              ...baseSource,
+              pdpaConsent: {
+                accepted: true,
+                acceptedAt: baseSource.pdpaConsent?.acceptedAt || Date.now(),
+                version: '1.0',
+              },
+              student: {
+                loggedIn: true,
+                username: cleanEmail,
+                name: handleName,
+                studentId: '',
+                year: '',
+                ward: '',
+                uid: '',
+                authProvider: 'local',
+                emailVerified: false,
+              },
+            };
+            await completeDatabaseTrackedEntry(
+              nextState,
+              pwdHash,
+              `เข้าสู่ระบบสำเร็จ! ยินดีต้อนรับ ${handleName}`
+            );
+            return null;
+          }
+
           const code =
             typeof err === 'object' && err !== null && 'code' in err
               ? String((err as { code?: unknown }).code || '')
@@ -1370,6 +1528,15 @@ export default function App() {
                   return null;
                 } catch (migErr) {
                   pendingProfileSeedRef.current = null;
+                  if (isProviderDisabledError(migErr)) {
+                    migratedSeed.student.authProvider = 'local';
+                    await completeDatabaseTrackedEntry(
+                      migratedSeed,
+                      pwdHash,
+                      `ยินดีต้อนรับกลับมาค่ะ ${handleName}`
+                    );
+                    return null;
+                  }
                   return mapFirebaseAuthError(migErr);
                 }
               }
@@ -1458,6 +1625,16 @@ export default function App() {
           return null;
         } catch (err) {
           pendingProfileSeedRef.current = null;
+          if (isProviderDisabledError(err)) {
+            const pwdHash = await hashPasswordText(password);
+            nextState.student.authProvider = 'local';
+            await completeDatabaseTrackedEntry(
+              nextState,
+              pwdHash,
+              `สมัครสมาชิกสำเร็จ! ยินดีต้อนรับ ${handleName}`
+            );
+            return null;
+          }
           if (
             typeof err === 'object' &&
             err !== null &&
@@ -1470,97 +1647,8 @@ export default function App() {
         }
       }
 
-      // Migrate local-only logged-in user to cloud
-      const curStudent = appStateRef.current.student;
-      if (curStudent.authProvider === 'local') {
-        if (!password || password.length < 6) {
-          return 'กรุณากรอกรหัสผ่านอย่างน้อย 6 ตัวอักษรเพื่อเชื่อมบัญชีขึ้นคลาวด์ค่ะ';
-        }
-        const upgradedSeed: AppState = {
-          ...appStateRef.current,
-          pdpaConsent: pdpaAccepted
-            ? {
-                accepted: true,
-                acceptedAt: appStateRef.current.pdpaConsent.acceptedAt || Date.now(),
-                version: '1.0',
-              }
-            : appStateRef.current.pdpaConsent,
-          student: {
-            ...appStateRef.current.student,
-            loggedIn: true,
-            username: cleanEmail,
-            name: handleName,
-            studentId: '',
-            year: '',
-            ward: '',
-            authProvider: 'email',
-          },
-        };
-        pendingProfileSeedRef.current = { email: key, state: upgradedSeed };
-        try {
-          let fbUser: FirebaseUser;
-          try {
-            const res = await registerWithEmailFirebase(cleanEmail, password, handleName);
-            fbUser = res.user;
-          } catch (regErr) {
-            const code =
-              typeof regErr === 'object' && regErr !== null && 'code' in regErr
-                ? String((regErr as { code?: unknown }).code || '')
-                : '';
-            if (code === 'auth/email-already-in-use') {
-              fbUser = await loginWithEmailFirebase(cleanEmail, password);
-            } else {
-              throw regErr;
-            }
-          }
-
-          await syncWithFirebaseUser(fbUser);
-          setAuthModalOpen(false);
-          showToast('☁️', `อัปเกรดบัญชี ${handleName} และซิงค์ขึ้นคลาวด์สำเร็จ!`);
-          return null;
-        } catch (err) {
-          pendingProfileSeedRef.current = null;
-          return mapFirebaseAuthError(err);
-        }
-      }
-
       setAuthModalOpen(false);
       return null;
-    },
-    [showToast, syncWithFirebaseUser]
-  );
-
-  const handleGoogleSignIn = useCallback(
-    async (pdpaAccepted: boolean): Promise<string | null> => {
-      if (!pdpaAccepted) {
-        return 'กรุณาติ๊กยืนยันรับทราบเจตจำนงจริยธรรมการวิจัยและการเก็บข้อมูลเป็นความลับก่อนเข้าใช้งานค่ะ';
-      }
-      try {
-        const fbUser = await signInStudentWithGoogle();
-        const emailKey = (fbUser.email || '').trim().toLowerCase();
-        const seedSource = hasMeaningfulProgress(appStateRef.current)
-          ? { ...appStateRef.current }
-          : createDefaultState();
-        seedSource.pdpaConsent = {
-          accepted: true,
-          acceptedAt: seedSource.pdpaConsent.acceptedAt || Date.now(),
-          version: '1.0',
-        };
-        if (emailKey) {
-          pendingProfileSeedRef.current = { email: emailKey, state: seedSource };
-        }
-        await syncWithFirebaseUser(fbUser);
-        trackActivityEvent('auth', 'Google Sign-In');
-        setAuthModalOpen(false);
-        showToast(
-          '☁️',
-          `เข้าสู่ระบบด้วย Gmail สำเร็จ ยินดีต้อนรับ ${appStateRef.current.student.name}`
-        );
-        return null;
-      } catch (err) {
-        pendingProfileSeedRef.current = null;
-        return mapFirebaseAuthError(err);
-      }
     },
     [showToast, syncWithFirebaseUser]
   );
@@ -1594,15 +1682,23 @@ export default function App() {
   const handleSendPasswordReset = useCallback(
     async (email: string): Promise<string | null> => {
       const cleanEmail = email.trim().toLowerCase();
-      if (!cleanEmail) return 'กรุณากรอกอีเมลวิทยาลัย @bcn.ac.th ของคุณค่ะ';
-      if (!isBcnCollegeEmail(cleanEmail)) {
-        return 'กรุณาใช้อีเมลของวิทยาลัย (@bcn.ac.th) เท่านั้นค่ะ';
+      if (!cleanEmail) return 'กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ';
+      if (!isUniversityEmail(cleanEmail)) {
+        return 'กรุณาใช้อีเมล @bcn.ac.th เท่านั้นค่ะ';
       }
       try {
         await sendPasswordResetFirebase(cleanEmail);
         showToast('📬', `ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${cleanEmail} แล้ว`);
         return null;
       } catch (err) {
+        if (isProviderDisabledError(err)) {
+          const localAccounts = loadLocalAccounts();
+          const foundLocal = localAccounts[cleanEmail];
+          if (foundLocal) {
+            return 'บัญชี @bcn.ac.th นี้บันทึกไว้ในเครื่องนี้แล้ว กรุณากรอกรหัสผ่านเดิมเพื่อเข้าสู่ระบบค่ะ';
+          }
+          return 'ยังไม่พบบัญชีอีเมล @bcn.ac.th นี้ในเครื่อง สามารถเลือกแท็บ “สมัครสมาชิกใหม่” หรือกรอกอีเมลกับรหัสผ่านใหม่ที่แท็บ “เข้าสู่ระบบ” ได้ทันทีค่ะ';
+        }
         const code =
           typeof err === 'object' && err !== null && 'code' in err
             ? String((err as { code?: unknown }).code || '')
@@ -1611,9 +1707,9 @@ export default function App() {
           const localAccounts = loadLocalAccounts();
           const foundLocal = localAccounts[cleanEmail];
           if (foundLocal && foundLocal.appState?.student?.authProvider !== 'email') {
-            return 'บัญชีนี้เคยบันทึกไว้เฉพาะในเครื่องเดิมก่อนเชื่อมต่อระบบคลาวด์ กรุณาไปที่แท็บ “เข้าสู่ระบบ” หรือ “สมัครสมาชิกใหม่” เพื่อตั้งรหัสผ่านและเชื่อมขึ้นคลาวด์ค่ะ';
+            return 'บัญชีนี้บันทึกไว้ในเครื่องแล้ว กรุณาไปที่แท็บ “เข้าสู่ระบบ” เพื่อเข้าใช้งานค่ะ';
           }
-          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบคลาวด์ กรุณาตรวจสอบตัวสะกดหรือเลือกแท็บ “สมัครสมาชิกใหม่” ค่ะ';
+          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาตรวจสอบตัวสะกดหรือเลือกแท็บ “สมัครสมาชิกใหม่” ค่ะ';
         }
         return mapFirebaseAuthError(err);
       }
@@ -1758,13 +1854,6 @@ export default function App() {
     setIsAdminRoute(false);
   }, []);
 
-  const handleOpenAdmin = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', '/admin');
-    }
-    setIsAdminRoute(true);
-  }, []);
-
   if (isAdminRoute) {
     return (
       <>
@@ -1791,7 +1880,6 @@ export default function App() {
         gateStage={gateStage}
         onOpenAuth={() => setAuthModalOpen(true)}
         onToggleSound={handleToggleSound}
-        onOpenAdmin={handleOpenAdmin}
       />
 
       <main
@@ -1803,10 +1891,8 @@ export default function App() {
           <EntryAuthGate
             pdpaAccepted={appState.pdpaConsent.accepted}
             onSubmitEmailAuth={handleSubmitEmailAuth}
-            onGoogleSignIn={handleGoogleSignIn}
             onSendPasswordReset={handleSendPasswordReset}
             onContinueAsGuest={handleContinueAsGuest}
-            onOpenAdmin={handleOpenAdmin}
           />
         ) : gateStage === 'pretest' ? (
           <StressPreTestGate
@@ -1826,7 +1912,6 @@ export default function App() {
               <HomeView
                 state={appState}
                 onNavigate={navigate}
-                onOpenAuth={() => setAuthModalOpen(true)}
                 onAddPoints={handleAddPoints}
               />
             )}
@@ -1916,7 +2001,6 @@ export default function App() {
                 onSubmitTestFeedback={handleSubmitTestFeedback}
                 onDeleteEntireAccount={handleDeleteEntireAccount}
                 onToast={showToast}
-                onOpenSheets={handleOpenAdmin}
               />
             )}
           </>
@@ -1943,7 +2027,6 @@ export default function App() {
         pdpaAccepted={appState.pdpaConsent.accepted}
         onClose={() => setAuthModalOpen(false)}
         onSubmitEmailAuth={handleSubmitEmailAuth}
-        onGoogleSignIn={handleGoogleSignIn}
         onResendVerification={handleResendVerification}
         onRefreshVerification={handleRefreshVerification}
         onSendPasswordReset={handleSendPasswordReset}

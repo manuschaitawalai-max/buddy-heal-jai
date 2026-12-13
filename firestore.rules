@@ -327,6 +327,85 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
+    function isValidAppUserStatSnapshot(data) {
+      return data.keys().hasAll([
+          'userKey', 'email', 'name', 'eventKind',
+          'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion',
+          'points', 'healingActivities',
+          'preStressScore', 'postStressScore', 'stressDiff',
+          'moodCount', 'moodAvgScore', 'lastActiveAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userKey', 'email', 'name', 'eventKind',
+          'pdpaAccepted', 'pdpaAcceptedAt', 'pdpaVersion', 'userNeeds', 'lastStressTier',
+          'points', 'healingActivities',
+          'mindQuestCompletedGames', 'mindQuestUnlockedStage', 'mindQuestPuthoCycles', 'mindQuestScore',
+          'challenge21CompletedCount', 'challenge21SkippedCount', 'weeklyQuestWeeks', 'unlockedCert',
+          'preferredMethod', 'deviceType', 'browserType', 'userAgentSummary', 'dailyPreTestDateKey',
+          'latestMoodKey', 'latestMoodEmoji', 'latestMoodLabel', 'latestMoodScore', 'latestMoodNote', 'latestMoodAt',
+          'moodCount', 'moodAvgScore',
+          'preStressScore', 'preStressTier', 'preStressSafety', 'preStressAt',
+          'postStressScore', 'postStressTier', 'postStressSafety', 'postStressAt',
+          'stressDiff', 'a2PreTotal', 'a2PostTotal', 'a3Total', 'researchTotal',
+          'latestFeedbackRole', 'latestFeedbackScore', 'latestFeedbackIssue', 'latestFeedbackComment',
+          'lastActiveAt', 'createdAt'
+        ]) &&
+        isValidId(data.userKey) &&
+        data.userKey.size() >= 4 && data.userKey.size() <= 128 &&
+        data.userKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidBoundedString(data.email, 11, 120) &&
+        data.email.matches('^[a-zA-Z0-9._%+-]+@bcn\\.ac\\.th$') &&
+        isValidBoundedString(data.name, 1, 120) &&
+        data.eventKind in ['profile', 'mood', 'stress_pre', 'stress_post', 'assessment', 'feedback'] &&
+        data.pdpaAccepted is bool &&
+        data.pdpaAcceptedAt is number && data.pdpaAcceptedAt >= 0 &&
+        isValidBoundedString(data.pdpaVersion, 0, 20) &&
+        (!('userNeeds' in data) || isValidNeedsList(data.userNeeds)) &&
+        (!('lastStressTier' in data) || data.lastStressTier in ['normal', 'moderate', 'high', '']) &&
+        data.points is number && data.points >= 0 && data.points <= 1000000 &&
+        data.healingActivities is number && data.healingActivities >= 0 && data.healingActivities <= 100000 &&
+        (!('mindQuestCompletedGames' in data) || isValidCompletedGamesList(data.mindQuestCompletedGames)) &&
+        (!('mindQuestUnlockedStage' in data) || (data.mindQuestUnlockedStage is number && data.mindQuestUnlockedStage >= 1 && data.mindQuestUnlockedStage <= 3)) &&
+        (!('mindQuestPuthoCycles' in data) || (data.mindQuestPuthoCycles is number && data.mindQuestPuthoCycles >= 0 && data.mindQuestPuthoCycles <= 10000)) &&
+        (!('mindQuestScore' in data) || (data.mindQuestScore is number && data.mindQuestScore >= 0 && data.mindQuestScore <= 1000000)) &&
+        (!('challenge21CompletedCount' in data) || (data.challenge21CompletedCount is number && data.challenge21CompletedCount >= 0 && data.challenge21CompletedCount <= 21)) &&
+        (!('challenge21SkippedCount' in data) || (data.challenge21SkippedCount is number && data.challenge21SkippedCount >= 0 && data.challenge21SkippedCount <= 21)) &&
+        (!('weeklyQuestWeeks' in data) || isValidWeeklyQuestWeeksList(data.weeklyQuestWeeks)) &&
+        (!('unlockedCert' in data) || data.unlockedCert is bool) &&
+        (!('preferredMethod' in data) || isValidBoundedString(data.preferredMethod, 0, 160)) &&
+        (!('deviceType' in data) || isValidBoundedString(data.deviceType, 0, 40)) &&
+        (!('browserType' in data) || isValidBoundedString(data.browserType, 0, 40)) &&
+        (!('userAgentSummary' in data) || isValidBoundedString(data.userAgentSummary, 0, 120)) &&
+        (!('dailyPreTestDateKey' in data) || isValidBoundedString(data.dailyPreTestDateKey, 0, 20)) &&
+        (!('latestMoodKey' in data) || isValidBoundedString(data.latestMoodKey, 0, 24)) &&
+        (!('latestMoodEmoji' in data) || isValidBoundedString(data.latestMoodEmoji, 0, 16)) &&
+        (!('latestMoodLabel' in data) || isValidBoundedString(data.latestMoodLabel, 0, 60)) &&
+        (!('latestMoodScore' in data) || (data.latestMoodScore is number && data.latestMoodScore >= 0 && data.latestMoodScore <= 5)) &&
+        (!('latestMoodNote' in data) || isValidBoundedString(data.latestMoodNote, 0, 1000)) &&
+        (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
+        data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000 &&
+        data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5 &&
+        data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 40 &&
+        (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
+        (!('preStressSafety' in data) || (data.preStressSafety is number && data.preStressSafety >= 0 && data.preStressSafety <= 2)) &&
+        (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
+        data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 40 &&
+        (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
+        (!('postStressSafety' in data) || (data.postStressSafety is number && data.postStressSafety >= 0 && data.postStressSafety <= 2)) &&
+        (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
+        data.stressDiff is number && data.stressDiff >= -40 && data.stressDiff <= 40 &&
+        (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
+        (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
+        (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
+        (!('researchTotal' in data) || (data.researchTotal is number && data.researchTotal >= 0 && data.researchTotal <= 100)) &&
+        (!('latestFeedbackRole' in data) || isValidBoundedString(data.latestFeedbackRole, 0, 80)) &&
+        (!('latestFeedbackScore' in data) || (data.latestFeedbackScore is number && data.latestFeedbackScore >= 0 && data.latestFeedbackScore <= 5)) &&
+        (!('latestFeedbackIssue' in data) || isValidBoundedString(data.latestFeedbackIssue, 0, 40)) &&
+        (!('latestFeedbackComment' in data) || isValidBoundedString(data.latestFeedbackComment, 0, 1500)) &&
+        data.lastActiveAt is number && data.lastActiveAt >= 0 &&
+        data.createdAt == request.time;
+    }
+
     // Connection validation probe path (denied cleanly, verifies server reachability)
     match /test/connection {
       allow get: if false;
@@ -372,6 +451,15 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['syncedToSheets']) &&
         incoming().syncedToSheets is bool;
       allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    // Write-only statistics snapshots for @bcn.ac.th application users; admins read & manage
+    match /appUserStats/{statId} {
+      allow get: if isValidId(statId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(statId) && isValidAppUserStatSnapshot(incoming());
+      allow update: if false;
+      allow delete: if isValidId(statId) && isAdmin();
     }
 
     // User Profiles & Subcollections (Owner write/read; Verified Admin read-only analytics access; Journals remain Owner-only)

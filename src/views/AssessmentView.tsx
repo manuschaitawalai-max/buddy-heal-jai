@@ -178,7 +178,7 @@ export function AssessmentView({
 
     const senderHandle = state.student.username
       ? state.student.username.split('@')[0]
-      : 'ผู้ใช้งาน @bcn.ac.th';
+      : 'ผู้ใช้งานแอปพลิเคชัน';
     const summary = [
       '📩 คำขอรับคำปรึกษา / ส่งต่อ (Buddy Heal Jai)',
       `• บัญชีผู้ส่ง: ${senderHandle}`,

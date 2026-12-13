@@ -34,8 +34,8 @@ import {
   removeAdminEmailFromCloud,
   savePublicAnalyticsConfig,
   signInAdminWithGoogle,
-  signOutFirebase,
-  subscribeAuth,
+  signOutAdminFirebase,
+  subscribeAdminAuth,
   type AdminEmailRecord,
   type PublicAnalyticsConfig,
 } from '../services/firebase';
@@ -112,7 +112,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   useEffect(() => {
     let active = true;
-    const unsub = subscribeAuth((user) => {
+    const unsub = subscribeAdminAuth((user) => {
       if (!active) return;
       setAuthUser(user);
       setHasSheetsToken(Boolean(getWorkspaceSheetsAccessToken()));
@@ -184,7 +184,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
 
   const handleAdminSignOut = async () => {
     clearWorkspaceSheetsAccessToken();
-    await signOutFirebase();
+    await signOutAdminFirebase();
     setHasSheetsToken(false);
     setIsAuthorized(false);
     setWorkbook(null);
@@ -704,7 +704,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                     {workbook.summary.totalUsers}
                   </p>
                   <p className="text-xs text-slate-600 tabular-nums">
-                    Gmail: {workbook.summary.gmailUsers} • @bcn.ac.th: {workbook.summary.bcnUsers} • Guest: {workbook.summary.uniqueAnonVisitors}
+                    @bcn.ac.th: {workbook.summary.bcnUsers} • Guest: {workbook.summary.uniqueAnonVisitors}
                   </p>
                 </div>
 
@@ -1014,7 +1014,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               {workbook ? (
                 <>
                   <p className="font-semibold text-slate-900">สรุปข้อมูลที่จะถูกส่งเข้า Google Sheets:</p>
-                  <p>• บัญชีผู้ใช้งาน: {workbook.summary.totalUsers} บัญชี (Gmail {workbook.summary.gmailUsers} / @bcn.ac.th {workbook.summary.bcnUsers})</p>
+                  <p>• บัญชีผู้ใช้งาน: {workbook.summary.totalUsers} บัญชี (@bcn.ac.th {workbook.summary.bcnUsers})</p>
                   <p>• บันทึกอารมณ์: {workbook.summary.totalMoodLogs} รายการ</p>
                   <p>• กิจกรรม / การเข้าชม / อุปกรณ์: {workbook.summary.totalAnonEvents} รายการ</p>
                 </>

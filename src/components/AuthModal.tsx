@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import type { StudentProfile } from '../types/app';
-import { DEFAULT_STUDENT_NAME, isBcnCollegeEmail } from '../utils/helpers';
+import {
+  DEFAULT_STUDENT_NAME,
+  isDefaultPlaceholderName,
+  isUniversityEmail,
+} from '../utils/helpers';
 import { HeaderNurseCloudSvg } from './MascotSvg';
 
 interface AuthModalProps {
@@ -16,15 +20,11 @@ interface AuthModalProps {
     password: string;
     pdpaAccepted: boolean;
   }) => Promise<string | null>;
-  onGoogleSignIn: (pdpaAccepted: boolean) => Promise<string | null>;
   onResendVerification: () => Promise<string | null>;
   onRefreshVerification: () => Promise<string | null>;
   onSendPasswordReset: (email: string) => Promise<string | null>;
   onLogout: () => Promise<void>;
 }
-
-const FIREBASE_PROVIDERS_URL =
-  'https://console.firebase.google.com/project/gen-lang-client-0639412941/authentication/providers';
 
 export function AuthModal({
   open,
@@ -33,7 +33,6 @@ export function AuthModal({
   pdpaAccepted,
   onClose,
   onSubmitEmailAuth,
-  onGoogleSignIn,
   onResendVerification,
   onRefreshVerification,
   onSendPasswordReset,
@@ -47,18 +46,16 @@ export function AuthModal({
   const [consentChecked, setConsentChecked] = useState(pdpaAccepted);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
-  const [showConsoleSetupHint, setShowConsoleSetupHint] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (open) {
       setErrorMsg(null);
       setInfoMsg(null);
-      setShowConsoleSetupHint(false);
       setPassword('');
       setEmail(student.username || '');
       setUsername(
-        student.name && student.name !== DEFAULT_STUDENT_NAME ? student.name : ''
+        !isDefaultPlaceholderName(student.name) ? student.name : ''
       );
       setConsentChecked(pdpaAccepted || student.loggedIn);
       if (student.loggedIn) setMode('login');
@@ -67,43 +64,33 @@ export function AuthModal({
 
   if (!open) return null;
 
-  const isLocalOnly = student.loggedIn && student.authProvider === 'local';
   const needsEmailVerification =
     student.loggedIn && student.authProvider === 'email' && !student.emailVerified;
-  const isCloudSynced =
-    student.loggedIn && (student.authProvider === 'google' || student.authProvider === 'email');
-  const displayHandle =
-    student.name && student.name !== DEFAULT_STUDENT_NAME
-      ? student.name
-      : student.username
-        ? student.username.split('@')[0]
-        : DEFAULT_STUDENT_NAME;
+  const displayHandle = !isDefaultPlaceholderName(student.name)
+    ? student.name
+    : student.username
+      ? student.username.split('@')[0]
+      : DEFAULT_STUDENT_NAME;
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
-    setShowConsoleSetupHint(false);
 
     const trimmedEmail = email.trim().toLowerCase();
     if (!student.loggedIn && mode === 'reset') {
       if (!trimmedEmail) {
-        setErrorMsg('กรุณากรอกอีเมลวิทยาลัย @bcn.ac.th ของคุณค่ะ');
+        setErrorMsg('กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ');
         return;
       }
-      if (!isBcnCollegeEmail(trimmedEmail)) {
-        setErrorMsg('กรุณาใช้อีเมลวิทยาลัยที่ลงท้ายด้วย @bcn.ac.th เท่านั้นค่ะ');
+      if (!isUniversityEmail(trimmedEmail)) {
+        setErrorMsg('กรุณาใช้อีเมลที่ลงท้ายด้วย @bcn.ac.th เท่านั้นค่ะ');
         return;
       }
       setBusy(true);
       try {
         const err = await onSendPasswordReset(trimmedEmail);
-        if (err === '__OPERATION_NOT_ALLOWED__') {
-          setShowConsoleSetupHint(true);
-          setErrorMsg(
-            'ระบบ Email/Password ยังไม่ได้เปิดใช้งานใน Firebase Console ค่ะ กรุณาเปิดใช้งานตามคำแนะนำด้านล่าง'
-          );
-        } else if (err) {
+        if (err) {
           setErrorMsg(err);
         } else {
           setInfoMsg(
@@ -121,8 +108,8 @@ export function AuthModal({
       setErrorMsg('กรุณากรอกชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษรค่ะ');
       return;
     }
-    if (!isBcnCollegeEmail(trimmedEmail)) {
-      setErrorMsg('กรุณาใช้อีเมลของวิทยาลัยพยาบาลบรมราชชนนี กรุงเทพ (@bcn.ac.th) เท่านั้นค่ะ');
+    if (!isUniversityEmail(trimmedEmail)) {
+      setErrorMsg('กรุณาใช้อีเมล @bcn.ac.th เท่านั้นค่ะ');
       return;
     }
 
@@ -146,12 +133,7 @@ export function AuthModal({
         password,
         pdpaAccepted: consentChecked,
       });
-      if (err === '__OPERATION_NOT_ALLOWED__') {
-        setShowConsoleSetupHint(true);
-        setErrorMsg(
-          'ระบบล็อกอินด้วย Email/Password ยังไม่ได้เปิดสวิตช์ใน Firebase Console ค่ะ กรุณาเปิดใช้ Email/Password Provider ตามคำแนะนำด้านล่าง'
-        );
-      } else if (err) {
+      if (err) {
         setErrorMsg(err);
       }
     } finally {
@@ -188,29 +170,6 @@ export function AuthModal({
     setMode('reset');
     setErrorMsg(null);
     setInfoMsg(null);
-    setShowConsoleSetupHint(false);
-  };
-
-  const handleGoogleLogin = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setShowConsoleSetupHint(false);
-    if (!student.loggedIn && !consentChecked) {
-      setErrorMsg('กรุณาติ๊กยืนยันรับทราบเจตจำนงจริยธรรมการวิจัยและการเก็บข้อมูลเป็นความลับก่อนเข้าใช้งานด้วย Gmail ค่ะ');
-      return;
-    }
-    setBusy(true);
-    try {
-      const err = await onGoogleSignIn(consentChecked);
-      if (err === '__OPERATION_NOT_ALLOWED__') {
-        setShowConsoleSetupHint(true);
-        setErrorMsg('ระบบล็อกอินด้วย Google ยังไม่ได้เปิดใช้งานใน Firebase Console ค่ะ');
-      } else if (err) {
-        setErrorMsg(err);
-      }
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -223,7 +182,7 @@ export function AuthModal({
             </div>
             <div className="min-w-0">
               <span className="text-[11px] font-display font-semibold text-sky-600 bg-sky-50 px-2.5 py-0.5 rounded-full inline-block">
-                @BCN.AC.TH • RESEARCH ETHICS &amp; CONFIDENTIALITY
+                @BCN.AC.TH ONLY • RESEARCH ETHICS &amp; CONFIDENTIALITY
               </span>
               <h3 className="font-display font-bold text-base sm:text-lg text-ink mt-0.5 truncate">
                 {student.loggedIn ? 'บัญชีผู้ใช้งาน (@bcn.ac.th)' : 'เข้าสู่ระบบ / สมัครสมาชิก'}
@@ -244,7 +203,7 @@ export function AuthModal({
 
         {!student.loggedIn && !canDismiss && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs font-display font-semibold text-amber-950 leading-relaxed">
-            🔐 ขั้นตอนที่ 1: กรุณาเข้าสู่ระบบหรือสมัครสมาชิกด้วยอีเมลวิทยาลัย <strong>@bcn.ac.th</strong> ก่อน จากนั้นระบบจะพาไปยังแบบประเมิน Pre-test ก่อนทำกิจกรรมอัตโนมัติค่ะ
+            🔐 ขั้นตอนที่ 1: กรุณาเข้าสู่ระบบหรือสมัครสมาชิกด้วยอีเมล <strong>@bcn.ac.th</strong> เท่านั้นก่อน จากนั้นระบบจะพาไปยังแบบประเมิน Pre-test ก่อนทำกิจกรรมอัตโนมัติค่ะ
           </div>
         )}
 
@@ -266,7 +225,7 @@ export function AuthModal({
             </p>
             <p className="text-ink-muted">
               ระบบ<strong>ไม่เก็บชื่อ–นามสกุล รหัสนักศึกษา ชั้นปี หรือหอผู้ป่วยที่ฝึก</strong>{' '}
-              ใช้เฉพาะอีเมลวิทยาลัย <strong>@bcn.ac.th</strong> เป็นรหัสประจำตัวที่ไม่ซ้ำกัน
+              ใช้เฉพาะอีเมล <strong>@bcn.ac.th</strong> เป็นบัญชีผู้ใช้งานแอปพลิเคชันที่ไม่ซ้ำกัน
               คำตอบและคะแนนทั้งหมดถูกเข้ารหัสและนำเสนอผลเฉพาะภาพรวมทางสถิติเท่านั้น
             </p>
           </div>
@@ -288,25 +247,13 @@ export function AuthModal({
 
         {/* Logged in Status Banner */}
         {student.loggedIn && (
-          <div
-            className={`rounded-2xl p-4 space-y-1.5 border ${
-              isCloudSynced
-                ? 'bg-emerald-50/80 border-emerald-200'
-                : 'bg-amber-50/80 border-amber-200'
-            }`}
-          >
+          <div className="rounded-2xl p-4 space-y-1.5 border bg-emerald-50/80 border-emerald-200">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-display font-bold text-emerald-800 bg-white px-2.5 py-0.5 rounded-full">
                 ✅ เข้าสู่ระบบอยู่
               </span>
-              <span
-                className={`text-[11px] font-display font-semibold ${
-                  isCloudSynced ? 'text-emerald-700' : 'text-amber-800'
-                }`}
-              >
-                {isCloudSynced
-                  ? '☁️ ซิงค์ Cloud Firestore ข้ามทุกเครื่อง'
-                  : '⚠️ บัญชีเฉพาะเครื่องนี้'}
+              <span className="text-[11px] font-display font-semibold text-emerald-700">
+                ☁️ บันทึกสถิติการใช้งานในฐานข้อมูล
               </span>
             </div>
             <p className="font-display font-bold text-sm text-ink break-all">
@@ -347,19 +294,6 @@ export function AuthModal({
           </div>
         )}
 
-        {/* Local-Only Legacy Account Migration Prompt */}
-        {isLocalOnly && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 space-y-1">
-            <p className="font-display font-bold text-xs text-amber-900">
-              ☁️ ต้องการนำบัญชีนี้ไปล็อกอินที่เครื่องอื่นใช่ไหม?
-            </p>
-            <p className="text-xs text-amber-950 leading-relaxed">
-              บัญชีนี้เคยบันทึกไว้เฉพาะในเครื่องนี้เท่านั้น กรุณากรอกรหัสผ่านด้านล่าง (อย่างน้อย 6 ตัวอักษร)
-              แล้วกดปุ่มบันทึก เพื่ออัปเกรดบัญชีขึ้นระบบคลาวด์ทันทีค่ะ
-            </p>
-          </div>
-        )}
-
         {!student.loggedIn && (
           <div className="grid grid-cols-2 gap-1.5 bg-pastelCream p-1 rounded-2xl border border-amber-100">
             <button
@@ -396,20 +330,20 @@ export function AuthModal({
         )}
 
         <form onSubmit={handleFormSubmit} className="space-y-3">
-          {(!student.loggedIn || isLocalOnly) && (
+          {!student.loggedIn && (
             <>
-              {!student.loggedIn && mode === 'reset' && (
+              {mode === 'reset' && (
                 <div className="rounded-2xl bg-sky-50 border border-sky-200 p-3.5 text-xs text-sky-950 space-y-1">
                   <p className="font-display font-bold text-sky-900">
                     🔐 รีเซ็ตรหัสผ่านบัญชี @bcn.ac.th
                   </p>
                   <p className="text-ink-muted leading-relaxed">
-                    กรอกอีเมลวิทยาลัยที่ใช้สมัคร ระบบจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณทันทีค่ะ
+                    กรอกอีเมล @bcn.ac.th ที่ใช้สมัคร ระบบจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณทันทีค่ะ
                   </p>
                 </div>
               )}
 
-              {!student.loggedIn && mode === 'register' && (
+              {mode === 'register' && (
                 <div>
                   <label className="block text-xs font-display font-semibold text-ink mb-1">
                     ชื่อผู้ใช้งาน (Username) *
@@ -433,21 +367,20 @@ export function AuthModal({
 
               <div>
                 <label className="block text-xs font-display font-semibold text-ink mb-1">
-                  อีเมลวิทยาลัย (@bcn.ac.th) *
+                  อีเมลวิทยาลัย (@bcn.ac.th เท่านั้น) *
                 </label>
                 <input
                   type="email"
                   required
-                  readOnly={student.loggedIn}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   autoComplete="email"
                   placeholder="เช่น student@bcn.ac.th"
-                  className="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300 read-only:opacity-80"
+                  className="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
                 />
-                {!student.loggedIn && mode === 'register' && (
+                {mode === 'register' && (
                   <p className="text-[11px] text-ink-muted mt-1">
-                    ใช้อีเมล @bcn.ac.th เป็นชื่อผู้ใช้งาน (หากอีเมล/ชื่อผู้ใช้นี้สมัครไปแล้ว ระบบจะไม่อนุญาตให้สมัครซ้ำ)
+                    ใช้อีเมล @bcn.ac.th สำหรับเข้าสู่ระบบแอปพลิเคชันเท่านั้น (หากอีเมลนี้สมัครไปแล้วจะไม่สามารถสมัครซ้ำได้)
                   </p>
                 )}
               </div>
@@ -458,7 +391,7 @@ export function AuthModal({
                     <label className="block text-xs font-display font-semibold text-ink">
                       รหัสผ่าน (อย่างน้อย 6 ตัวอักษร) *
                     </label>
-                    {!student.loggedIn && mode === 'login' && (
+                    {mode === 'login' && (
                       <button
                         type="button"
                         disabled={busy}
@@ -477,11 +410,7 @@ export function AuthModal({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                      placeholder={
-                        isLocalOnly
-                          ? 'ตั้ง/กรอกรหัสผ่านอย่างน้อย 6 ตัวเพื่อเชื่อมขึ้นคลาวด์'
-                          : 'กรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร'
-                      }
+                      placeholder="กรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร"
                       className="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 pr-12 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
                     />
                     <button
@@ -509,27 +438,6 @@ export function AuthModal({
             </p>
           )}
 
-          {showConsoleSetupHint && (
-            <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 space-y-2 text-xs text-amber-950">
-              <p className="font-display font-bold">
-                🔓 วิธีเปิดให้ผู้ใช้ทุกคนล็อกอินด้วย Email/Password ข้ามเครื่องได้ (เปิด 1 ครั้ง):
-              </p>
-              <ol className="list-decimal list-inside space-y-1 leading-relaxed">
-                <li>เปิดหน้า Authentication &gt; Sign-in method ของโปรเจกต์</li>
-                <li>กด Add new provider &gt; เลือก Email/Password</li>
-                <li>เปิดสวิตช์ Enable แล้วกด Save จากนั้นผู้ใช้ทุกคนที่สมัครไว้จะล็อกอินข้ามเครื่องได้ทันทีค่ะ</li>
-              </ol>
-              <a
-                href={FIREBASE_PROVIDERS_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-block px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-display font-semibold"
-              >
-                🔗 เปิด Firebase Sign-in Providers ↗
-              </a>
-            </div>
-          )}
-
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             {student.loggedIn && (
               <button
@@ -541,7 +449,7 @@ export function AuthModal({
                 🚪 ออกจากระบบ
               </button>
             )}
-            {(!student.loggedIn || isLocalOnly) && (
+            {!student.loggedIn && (
               <button
                 type="submit"
                 disabled={busy}
@@ -549,13 +457,11 @@ export function AuthModal({
               >
                 {busy
                   ? '⏳ กำลังดำเนินการ...'
-                  : isLocalOnly
-                    ? '☁️ บันทึก & เชื่อมบัญชีขึ้นคลาวด์'
-                    : mode === 'reset'
-                      ? '📬 ส่งลิงก์ตั้งรหัสผ่านใหม่'
-                      : mode === 'register'
-                        ? '✨ สมัครสมาชิก (@bcn.ac.th)'
-                        : '🔑 เข้าสู่ระบบ'}
+                  : mode === 'reset'
+                    ? '📬 ส่งลิงก์ตั้งรหัสผ่านใหม่'
+                    : mode === 'register'
+                      ? '✨ สมัครสมาชิก (@bcn.ac.th)'
+                      : '🔑 เข้าสู่ระบบ'}
               </button>
             )}
           </div>
@@ -574,31 +480,6 @@ export function AuthModal({
             </button>
           )}
         </form>
-
-        {!student.loggedIn && (
-          <div className="space-y-3 pt-1">
-            <div className="relative py-1">
-              <div className="border-t border-slate-200" />
-              <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-3 text-xs text-ink-muted font-display">
-                หรือ
-              </span>
-            </div>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleGoogleLogin()}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-white hover:bg-slate-50 text-[#1F1F1F] border border-[#747775]/40 font-display font-semibold text-xs sm:text-sm transition flex items-center justify-center gap-3 shadow-xs disabled:opacity-60"
-            >
-              <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-              </svg>
-              <span>Sign in with Google (เข้าสู่ระบบด้วย Gmail)</span>
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

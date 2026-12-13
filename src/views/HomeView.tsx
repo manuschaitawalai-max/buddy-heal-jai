@@ -18,11 +18,10 @@ import { HeroNurseCloudSvg } from '../components/MascotSvg';
 interface HomeViewProps {
   state: AppState;
   onNavigate: (view: ViewName) => void;
-  onOpenAuth: () => void;
   onAddPoints: (amount: number, reason: string) => void;
 }
 
-export function HomeView({ state, onNavigate, onOpenAuth, onAddPoints }: HomeViewProps) {
+export function HomeView({ state, onNavigate, onAddPoints }: HomeViewProps) {
   const [greetingIdx, setGreetingIdx] = useState(0);
   const [fadingGreeting, setFadingGreeting] = useState(false);
   const [buddyTapIdx, setBuddyTapIdx] = useState(0);
@@ -163,16 +162,6 @@ export function HomeView({ state, onNavigate, onOpenAuth, onAddPoints }: HomeVie
                 <span>🏅</span>
                 <span>Mind Quest</span>
               </button>
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/90 hover:bg-white text-ink font-display font-medium text-xs sm:text-sm border border-sky-200 shadow-sm transition active:scale-95"
-              >
-                👤{' '}
-                {state.student.loggedIn
-                  ? `บัญชี: ${state.student.username ? state.student.username.split('@')[0] : 'สมาชิก @bcn.ac.th'}`
-                  : 'เข้าสู่ระบบ / สมัคร (@bcn.ac.th • ไม่บังคับ)'}
-              </button>
             </div>
 
             {!state.student.loggedIn && (
@@ -182,7 +171,7 @@ export function HomeView({ state, onNavigate, onOpenAuth, onAddPoints }: HomeVie
                 </p>
                 <p className="text-ink-muted leading-relaxed">
                   1) การเข้าร่วมเป็นไปด้วยความสมัครใจและถอนตัวได้ทุกเมื่อโดยไม่กระทบผลการเรียน •
-                  2) ข้อมูลทั้งหมดถูกเก็บเป็นความลับ (ไม่เก็บชื่อ-นามสกุล รหัสนักศึกษา ชั้นปี หรือหอผู้ป่วย) ใช้อีเมลวิทยาลัย <strong>@bcn.ac.th</strong> เท่านั้น
+                  2) ข้อมูลทั้งหมดถูกเก็บเป็นความลับ (ไม่เก็บชื่อ-นามสกุล รหัสนักศึกษา ชั้นปี หรือหอผู้ป่วย) ใช้อีเมล <strong>@bcn.ac.th</strong> เท่านั้น
                 </p>
               </div>
             )}

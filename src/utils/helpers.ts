@@ -1,9 +1,18 @@
 import type { AppState, Challenge21State, ChallengeDayInfo } from '../types/app';
 
-export const DEFAULT_STUDENT_NAME = 'สมาชิก @bcn.ac.th';
+export const DEFAULT_STUDENT_NAME = 'ผู้ใช้งานแอปพลิเคชัน';
+
+export function isDefaultPlaceholderName(name: string | undefined | null): boolean {
+  const trimmed = String(name || '').trim();
+  return !trimmed || trimmed === DEFAULT_STUDENT_NAME || trimmed === 'สมาชิก @bcn.ac.th';
+}
 
 export function isBcnCollegeEmail(email: string): boolean {
   return /^[a-zA-Z0-9._%+-]+@bcn\.ac\.th$/i.test(email.trim());
+}
+
+export function isUniversityEmail(email: string): boolean {
+  return isBcnCollegeEmail(email);
 }
 
 export function createDefaultState(): AppState {
@@ -379,8 +388,9 @@ export function mergeRicherState(primaryRaw: Partial<AppState> | null | undefine
   const completedDatesSet = new Set<string>([...a.challenge21.completedDates, ...b.challenge21.completedDates]);
   const mergedNeedsSet = new Set<string>([...a.userNeeds, ...b.userNeeds]);
 
-  const pickBetterStudentName =
-    a.student.name && a.student.name !== DEFAULT_STUDENT_NAME ? a.student.name : b.student.name;
+  const pickBetterStudentName = !isDefaultPlaceholderName(a.student.name)
+    ? a.student.name
+    : b.student.name;
 
   const pickLaterStress = (
     x: AppState['stressPre'],
@@ -498,7 +508,7 @@ export function buildLineSummary(
 
   const displayHandle = state.student.username
     ? state.student.username.split('@')[0]
-    : 'ผู้ใช้งาน @bcn.ac.th';
+    : 'ผู้ใช้งานแอปพลิเคชัน';
   const lines = [
     '💙 สรุปผลการดูแลสุขภาพจิต (Buddy Heal Jai)',
     `👤 บัญชีผู้ใช้งาน: ${displayHandle}`,

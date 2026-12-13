@@ -4,7 +4,7 @@ import {
   recordAnonStatsEventToCloud,
   type FirebaseBackofficeSnapshot,
 } from './firebase';
-import { formatThaiDateTime } from '../utils/helpers';
+import { formatThaiDateTime, isUniversityEmail } from '../utils/helpers';
 
 const VISITOR_ANON_ID_KEY = 'bhj_visitor_anon_id_v1';
 let lastVisitPath = '';
@@ -165,13 +165,13 @@ function formatStressTierTh(tier: string): string {
 }
 
 function formatProviderTh(provider: string, email: string): string {
+  if (isUniversityEmail(email)) {
+    return 'บัญชีแอป (@bcn.ac.th)';
+  }
   if (provider === 'google' || email.toLowerCase().endsWith('@gmail.com')) {
     return 'Gmail (Google)';
   }
-  if (email.toLowerCase().endsWith('@bcn.ac.th')) {
-    return 'Username (@bcn.ac.th)';
-  }
-  return provider || 'อีเมล';
+  return provider === 'email' ? 'อีเมล' : provider || 'อีเมล';
 }
 
 function formatDiffText(pre: number, post: number): string {
@@ -216,10 +216,10 @@ export function buildMasterAnalyticsFromFirebase(
 
   for (const u of users) {
     const emailLower = u.email.toLowerCase();
-    if (u.authProvider === 'google' || emailLower.endsWith('@gmail.com')) {
-      gmailUsers += 1;
-    } else if (emailLower.endsWith('@bcn.ac.th')) {
+    if (isUniversityEmail(emailLower)) {
       bcnUsers += 1;
+    } else if (u.authProvider === 'google' || emailLower.endsWith('@gmail.com')) {
+      gmailUsers += 1;
     } else {
       otherEmailUsers += 1;
     }
@@ -316,9 +316,8 @@ export function buildMasterAnalyticsFromFirebase(
   const overviewRows: SheetCellValue[][] = [
     ['หัวข้อสรุปภาพรวม', 'จำนวน / ค่าเฉลี่ย', 'รายละเอียดเพิ่มเติม', 'อัปเดตเมื่อ'],
     ['วันที่และเวลาดึงข้อมูลจาก Firebase', fmtTs(snapshot.fetchedAt), 'ฐานข้อมูล Firestore (Live Sync)', fmtTs(snapshot.fetchedAt)],
-    ['บัญชีผู้ใช้งานทั้งหมด (Firebase Users)', users.length, `Gmail: ${gmailUsers} | @bcn.ac.th: ${bcnUsers} | อื่นๆ: ${otherEmailUsers}`, 'บัญชีที่ลงทะเบียน'],
-    ['ผู้ใช้งานผ่าน Gmail (Google Sign-In)', gmailUsers, users.length ? `${((gmailUsers / users.length) * 100).toFixed(1)}%` : '0%', 'ล็อกอินด้วยบัญชี Google'],
-    ['ผู้ใช้งานผ่าน Username (@bcn.ac.th)', bcnUsers, users.length ? `${((bcnUsers / users.length) * 100).toFixed(1)}%` : '0%', 'ล็อกอินด้วยอีเมลวิทยาลัย'],
+    ['บัญชีผู้ใช้งานทั้งหมด (Firebase Users)', users.length, `@bcn.ac.th: ${bcnUsers} | อื่นๆ: ${gmailUsers + otherEmailUsers}`, 'บัญชีที่ลงทะเบียน'],
+    ['ผู้ใช้งานผ่านอีเมล @bcn.ac.th', bcnUsers, users.length ? `${((bcnUsers / users.length) * 100).toFixed(1)}%` : '0%', 'บัญชีผู้ใช้งานแอปพลิเคชัน'],
     ['การยินยอม PDPA & จริยธรรมการวิจัย', `${pdpaAcceptedCount} / ${users.length}`, `คิดเป็น ${pdpaConsentRatePct}%`, 'ยืนยันก่อนเข้าใช้งาน'],
     ['ผู้เยี่ยมชมแบบ Guest / ไม่ระบุตัวตน', uniqueAnonVisitorsCount(uniqueAnonSet.size), `เข้าชม ${totalAnonVisits} ครั้ง | กิจกรรม ${totalAnonActivities} | เกม ${totalAnonGames}`, 'ติดตามจาก Session'],
     ['คะแนนความเครียดก่อน (Pre-test T-PSS-10) เฉลี่ย', avgPreStress ?? '-', `จำนวนผู้ทำ Pre-test: ${preScores.length} บัญชี`, 'คะแนนเต็ม 40'],
@@ -359,7 +358,7 @@ export function buildMasterAnalyticsFromFirebase(
   const tabOverview: AnalyticsSheetTab = {
     key: 'overview',
     title: 'ภาพรวมสถิติ_Overview',
-    description: 'สรุปยอดบัญชี Gmail & Username, PDPA, Pre-Post ผลต่าง, ความสดใส, และอุปกรณ์ที่ใช้',
+    description: 'สรุปยอดบัญชีผู้ใช้งาน @bcn.ac.th, PDPA, Pre-Post ผลต่าง, ความสดใส, และอุปกรณ์ที่ใช้',
     headers: overviewRows[0] as string[],
     rows: overviewRows.slice(1),
   };
@@ -368,11 +367,11 @@ export function buildMasterAnalyticsFromFirebase(
   const tabUsers: AnalyticsSheetTab = {
     key: 'users',
     title: 'รายชื่อบัญชีและPDPA_Users',
-    description: 'รายชื่อบัญชีผู้ใช้ทั้งหมดที่ล็อกอิน ทั้ง Username (@bcn.ac.th) และ Gmail พร้อมสถานะ PDPA และอุปกรณ์',
+    description: 'รายชื่อบัญชีผู้ใช้งานแอปพลิเคชันทั้งหมดที่ล็อกอินด้วยอีเมล @bcn.ac.th พร้อมสถานะ PDPA และอุปกรณ์',
     headers: [
       'ลำดับ',
       'ชื่อผู้ใช้งาน (Username)',
-      'อีเมล / Gmail ที่ล็อกอิน',
+      'อีเมล @bcn.ac.th ที่ล็อกอิน',
       'ประเภทบัญชี (Provider)',
       'สถานะ PDPA',
       'วัน-เวลายินยอม PDPA',
