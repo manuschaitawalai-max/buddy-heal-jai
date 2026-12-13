@@ -7,7 +7,13 @@ import {
 } from '../data/content';
 import type { AppState, ViewName } from '../types/app';
 import { soundEngine } from '../utils/audio';
-import { get21DayStats, getTimeGreeting, getWeeklyQuestStats } from '../utils/helpers';
+import {
+  DEFAULT_STUDENT_NAME,
+  get21DayStats,
+  getTimeGreeting,
+  getWeeklyQuestStats,
+  isDefaultPlaceholderName,
+} from '../utils/helpers';
 import {
   evaluatePrePostFollowUp,
   getPersonalizedPlan,
@@ -69,6 +75,13 @@ export function HomeView({ state, onNavigate, onAddPoints }: HomeViewProps) {
     state.stressPre && state.stressPost
       ? evaluatePrePostFollowUp(state.stressPre, state.stressPost)
       : null;
+  const displayHandle = state.student.loggedIn
+    ? !isDefaultPlaceholderName(state.student.name)
+      ? state.student.name
+      : state.student.username
+        ? state.student.username.split('@')[0]
+        : DEFAULT_STUDENT_NAME
+    : '';
 
   return (
     <section className="animate-view space-y-6 w-full min-w-0">
@@ -103,9 +116,17 @@ export function HomeView({ state, onNavigate, onAddPoints }: HomeViewProps) {
           </div>
 
           <div className="md:col-span-7 space-y-4 text-left min-w-0 order-2 md:order-2">
-            <div className="inline-flex items-center gap-2 bg-white/85 backdrop-blur-sm px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-display font-medium text-sky-700 shadow-sm max-w-full">
-              <span className="shrink-0">🩺</span>
-              <span className="truncate">{getTimeGreeting()}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-2 bg-white/85 backdrop-blur-sm px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-display font-medium text-sky-700 shadow-sm max-w-full">
+                <span className="shrink-0">🩺</span>
+                <span className="truncate">{getTimeGreeting()}</span>
+              </div>
+              {state.student.loggedIn && (
+                <div className="inline-flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-display font-bold text-sky-900 border border-sky-200/80 shadow-sm max-w-full">
+                  <span className="shrink-0">👤</span>
+                  <span className="truncate">สวัสดีคุณ {displayHandle}</span>
+                </div>
+              )}
             </div>
 
             <div>

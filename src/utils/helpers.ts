@@ -15,6 +15,10 @@ export function isUniversityEmail(email: string): boolean {
   return isBcnCollegeEmail(email);
 }
 
+export function isGmailAddress(email: string): boolean {
+  return /^[a-zA-Z0-9._%+-]+@(gmail\.com|googlemail\.com)$/i.test(email.trim());
+}
+
 export function createDefaultState(): AppState {
   return {
     student: {
@@ -27,6 +31,8 @@ export function createDefaultState(): AppState {
       uid: '',
       authProvider: 'local',
       emailVerified: false,
+      linkedGmail: '',
+      lastGmailSyncAt: 0,
     },
     points: 0,
     healingActivities: 0,
@@ -412,6 +418,8 @@ export function mergeRicherState(primaryRaw: Partial<AppState> | null | undefine
       uid: a.student.uid || b.student.uid,
       authProvider: a.student.authProvider || b.student.authProvider || 'local',
       emailVerified: Boolean(a.student.emailVerified || b.student.emailVerified),
+      linkedGmail: a.student.linkedGmail || b.student.linkedGmail || '',
+      lastGmailSyncAt: Math.max(a.student.lastGmailSyncAt || 0, b.student.lastGmailSyncAt || 0),
     },
     points: Math.max(a.points || 0, b.points || 0),
     healingActivities: Math.max(a.healingActivities || 0, b.healingActivities || 0),
@@ -506,9 +514,11 @@ export function buildLineSummary(
   const { completedCount, skippedCount } = get21DayStats(state.challenge21);
   const { completedWeeksCount } = getWeeklyQuestStats(state.challenge21);
 
-  const displayHandle = state.student.username
-    ? state.student.username.split('@')[0]
-    : 'ผู้ใช้งานแอปพลิเคชัน';
+  const displayHandle = !isDefaultPlaceholderName(state.student.name)
+    ? state.student.name
+    : state.student.username
+      ? state.student.username.split('@')[0]
+      : 'ผู้ใช้งานแอปพลิเคชัน';
   const lines = [
     '💙 สรุปผลการดูแลสุขภาพจิต (Buddy Heal Jai)',
     `👤 บัญชีผู้ใช้งาน: ${displayHandle}`,

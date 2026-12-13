@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { STRESS_QUESTIONS, STRESS_SCALE_LABELS } from '../data/content';
 import type { ViewName } from '../types/app';
+import { DEFAULT_STUDENT_NAME, isDefaultPlaceholderName } from '../utils/helpers';
 import { scoreTpss10, USER_NEED_OPTIONS } from '../utils/stressSegmentation';
 
 interface StressPreTestGateProps {
@@ -8,6 +9,8 @@ interface StressPreTestGateProps {
   initialNeeds: string[];
   lockedMode?: boolean;
   isLoggedIn?: boolean;
+  studentName?: string;
+  studentEmail?: string;
   onOpenAuth?: () => void;
   onSavePreStress: (score: number, safety: number, answers: number[], needs: string[]) => void;
   onNavigateAssessment?: (view: ViewName) => void;
@@ -19,11 +22,18 @@ export function StressPreTestGate({
   initialNeeds,
   lockedMode = false,
   isLoggedIn = false,
+  studentName = '',
+  studentEmail = '',
   onOpenAuth,
   onSavePreStress,
   onNavigateAssessment,
   onToast,
 }: StressPreTestGateProps) {
+  const displayHandle = !isDefaultPlaceholderName(studentName)
+    ? studentName
+    : studentEmail
+      ? studentEmail.split('@')[0]
+      : DEFAULT_STUDENT_NAME;
   const [selectedNeeds, setSelectedNeeds] = useState<string[]>(initialNeeds);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [safetyQ, setSafetyQ] = useState<number | null>(null);
@@ -75,7 +85,18 @@ export function StressPreTestGate({
             </p>
           </div>
           {lockedMode ? (
-            !isLoggedIn && onOpenAuth ? (
+            isLoggedIn ? (
+              <div className="shrink-0 inline-flex flex-wrap items-center gap-2 rounded-2xl bg-white/95 border border-sky-200 px-3.5 py-2 shadow-2xs text-xs font-display max-w-full">
+                <span className="font-bold text-sky-900 truncate max-w-[200px]">
+                  👤 ผู้ใช้งาน: {displayHandle}
+                </span>
+                {studentEmail && (
+                  <span className="text-ink-muted break-all text-[11px]">
+                    ({studentEmail})
+                  </span>
+                )}
+              </div>
+            ) : onOpenAuth ? (
               <button
                 type="button"
                 onClick={onOpenAuth}

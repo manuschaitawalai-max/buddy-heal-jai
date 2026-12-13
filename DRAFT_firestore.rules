@@ -430,6 +430,71 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
+    function isValidAppGmailLink(data, gmailHash) {
+      return data.keys().hasAll([
+          'gmailHash', 'accountHash', 'googleUid', 'displayName', 'passwordVerifier', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'gmailHash', 'accountHash', 'googleUid', 'displayName', 'passwordVerifier', 'createdAt', 'updatedAt'
+        ]) &&
+        data.gmailHash == gmailHash &&
+        isValidBoundedString(data.gmailHash, 64, 64) &&
+        data.gmailHash.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.accountHash) &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.googleUid) &&
+        request.auth != null &&
+        request.auth.token.email_verified == true &&
+        data.googleUid == request.auth.uid &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.passwordVerifier, 64, 64) &&
+        data.passwordVerifier.matches('^[a-f0-9]{64}$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppSyncedState(data, syncUid) {
+      return data.keys().hasAll([
+          'syncUid', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'syncUid', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.syncUid) &&
+        data.syncUid == syncUid &&
+        request.auth != null &&
+        request.auth.token.email_verified == true &&
+        data.syncUid == request.auth.uid &&
+        isValidId(data.accountHash) &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.stateJson, 2, 120000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppAccountBackup(data, backupKey) {
+      return data.keys().hasAll([
+          'backupKey', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'backupKey', 'accountHash', 'displayName', 'stateJson', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.backupKey) &&
+        data.backupKey == backupKey &&
+        isValidBoundedString(data.backupKey, 64, 64) &&
+        data.backupKey.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.accountHash) &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.stateJson, 2, 120000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Connection validation probe path (denied cleanly, verifies server reachability)
     match /test/connection {
       allow get: if false;
@@ -507,6 +572,82 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/appUsernames/$(incoming().usernameHash));
       allow update: if false;
       allow delete: if isValidId(accountHash) && isAdmin();
+    }
+
+    // Non-PII hashed Gmail links bound to verified Google UID + registered @bcn.ac.th account
+    match /appGmailLinks/{gmailHash} {
+      allow get: if isValidId(gmailHash) && gmailHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(gmailHash) &&
+        gmailHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppGmailLink(incoming(), gmailHash) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(gmailHash) &&
+        gmailHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppGmailLink(incoming(), gmailHash) &&
+        existing().googleUid == request.auth.uid &&
+        incoming().gmailHash == existing().gmailHash &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().googleUid == existing().googleUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'passwordVerifier', 'updatedAt']);
+      allow delete: if isValidId(gmailHash) && (
+        (request.auth != null && request.auth.token.email_verified == true && existing().googleUid == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    // Owner-only cross-device state backups bound to verified Google Sync UID
+    match /appSyncedStates/{syncUid} {
+      allow get: if isValidId(syncUid) &&
+        request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.uid == syncUid;
+      allow list: if false;
+      allow create: if isValidId(syncUid) &&
+        isValidAppSyncedState(incoming(), syncUid) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(syncUid) &&
+        isValidAppSyncedState(incoming(), syncUid) &&
+        existing().syncUid == request.auth.uid &&
+        incoming().syncUid == existing().syncUid &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'stateJson', 'updatedAt']);
+      allow delete: if isValidId(syncUid) && (
+        (request.auth != null && request.auth.token.email_verified == true && existing().syncUid == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    // Automatic cross-device state backups for registered @bcn.ac.th accounts (zero PII; list disabled)
+    match /appAccountBackups/{backupKey} {
+      allow get: if isValidId(backupKey) && backupKey.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(backupKey) &&
+        backupKey.matches('^[a-f0-9]{64}$') &&
+        isValidAppAccountBackup(incoming(), backupKey) &&
+        exists(/databases/$(database)/documents/appAccounts/$(incoming().accountHash)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(backupKey) &&
+        backupKey.matches('^[a-f0-9]{64}$') &&
+        isValidAppAccountBackup(incoming(), backupKey) &&
+        incoming().backupKey == existing().backupKey &&
+        incoming().accountHash == existing().accountHash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'stateJson', 'updatedAt']);
+      allow delete: if isValidId(backupKey) && (
+        isAdmin() ||
+        exists(/databases/$(database)/documents/appAccounts/$(existing().accountHash))
+      );
     }
 
     // User Profiles & Subcollections (Owner write/read; Verified Admin read-only analytics access; Journals remain Owner-only)

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { isUniversityEmail } from '../utils/helpers';
+import { isGmailAddress, isUniversityEmail } from '../utils/helpers';
 import { HeroNurseCloudSvg } from './MascotSvg';
 
 interface EntryAuthGateProps {
@@ -30,6 +30,9 @@ export function EntryAuthGate({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const trimmedEmailLower = email.trim().toLowerCase();
+  const isTypingGmailInLogin = mode === 'login' && isGmailAddress(trimmedEmailLower);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +70,8 @@ export function EntryAuthGate({
       setErrorMsg('กรุณากรอกชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษรค่ะ');
       return;
     }
-    if (!isUniversityEmail(trimmedEmail)) {
+    const allowGmailInLogin = mode === 'login' && isGmailAddress(trimmedEmail);
+    if (!isUniversityEmail(trimmedEmail) && !allowGmailInLogin) {
       setErrorMsg('กรุณาใช้อีเมล @bcn.ac.th เท่านั้นค่ะ');
       return;
     }
@@ -128,7 +132,7 @@ export function EntryAuthGate({
                 ขั้นตอนก่อนเข้าสู่หน้าแรกของเว็บไซต์
               </p>
               <ol className="space-y-1.5 text-xs text-ink-muted leading-relaxed">
-                <li>1. สมัครสมาชิกตั้งชื่อผู้ใช้งาน (Username) และเข้าสู่ระบบด้วยอีเมล @bcn.ac.th หรือเลือกเข้าใช้งานโดยไม่ล็อกอิน</li>
+                <li>1. สมัครสมาชิกตั้งชื่อผู้ใช้งาน (Username) และเข้าสู่ระบบด้วยอีเมล @bcn.ac.th (เข้าใช้งานได้ทุกเครื่อง) หรือเลือกเข้าใช้งานโดยไม่ล็อกอิน</li>
                 <li>2. ทำแบบประเมิน Pre-test (T-PSS-10) ประจำวัน วันละ 1 ครั้ง</li>
                 <li>3. เข้าสู่หน้าแรก Buddy Heal Jai เพื่อรับกิจกรรมดูแลใจเฉพาะคุณ</li>
               </ol>
@@ -259,7 +263,7 @@ export function EntryAuthGate({
                 />
                 {mode === 'login' && (
                   <p className="text-[11px] text-ink-muted mt-1">
-                    ต้องเป็นอีเมล @bcn.ac.th ที่สมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) แล้วเท่านั้น หากยังไม่เคยสมัคร กรุณาเลือกแท็บ “สมัครสมาชิกใหม่” ก่อนค่ะ
+                    ต้องเป็นอีเมลที่สมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) แล้ว โดยสามารถเข้าสู่ระบบได้จากทุกเครื่องพร้อมข้อมูลทั้งหมดค่ะ
                   </p>
                 )}
                 {mode === 'register' && (
@@ -269,7 +273,7 @@ export function EntryAuthGate({
                 )}
               </div>
 
-              {mode !== 'reset' && (
+              {mode !== 'reset' && !isTypingGmailInLogin && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-xs font-display font-semibold text-ink">
@@ -289,8 +293,8 @@ export function EntryAuthGate({
                   <div className="relative">
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
+                      required={!isTypingGmailInLogin}
+                      minLength={isTypingGmailInLogin ? undefined : 6}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
@@ -392,3 +396,4 @@ export function EntryAuthGate({
     </section>
   );
 }
+

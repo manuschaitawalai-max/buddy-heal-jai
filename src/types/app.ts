@@ -37,6 +37,8 @@ export interface StudentProfile {
   uid: string;
   authProvider?: 'google' | 'email' | 'local';
   emailVerified?: boolean;
+  linkedGmail?: string;
+  lastGmailSyncAt?: number;
 }
 
 export interface PdpaConsentRecord {

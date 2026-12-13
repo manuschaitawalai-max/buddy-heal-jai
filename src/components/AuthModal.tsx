@@ -3,6 +3,7 @@ import type { StudentProfile } from '../types/app';
 import {
   DEFAULT_STUDENT_NAME,
   isDefaultPlaceholderName,
+  isGmailAddress,
   isUniversityEmail,
 } from '../utils/helpers';
 import { HeaderNurseCloudSvg } from './MascotSvg';
@@ -72,6 +73,10 @@ export function AuthModal({
       ? student.username.split('@')[0]
       : DEFAULT_STUDENT_NAME;
 
+  const trimmedEmailLower = email.trim().toLowerCase();
+  const isTypingGmailInLogin =
+    !student.loggedIn && mode === 'login' && isGmailAddress(trimmedEmailLower);
+
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -108,7 +113,8 @@ export function AuthModal({
       setErrorMsg('กรุณากรอกชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษรค่ะ');
       return;
     }
-    if (!isUniversityEmail(trimmedEmail)) {
+    const allowGmailInLogin = !student.loggedIn && mode === 'login' && isGmailAddress(trimmedEmail);
+    if (!isUniversityEmail(trimmedEmail) && !allowGmailInLogin) {
       setErrorMsg('กรุณาใช้อีเมล @bcn.ac.th เท่านั้นค่ะ');
       return;
     }
@@ -253,13 +259,15 @@ export function AuthModal({
                 ✅ เข้าสู่ระบบอยู่
               </span>
               <span className="text-[11px] font-display font-semibold text-emerald-700">
-                ☁️ บันทึกสถิติการใช้งานในฐานข้อมูล
+                ☁️ บันทึกสถิติและข้อมูลข้ามเครื่องอัตโนมัติ
               </span>
             </div>
-            <p className="font-display font-bold text-sm text-ink break-all">
-              อีเมลวิทยาลัย: {student.username}
+            <p className="font-display font-bold text-sm sm:text-base text-sky-950 break-words">
+              👤 ชื่อผู้ใช้งาน (Username): {displayHandle}
             </p>
-            <p className="text-xs text-ink-muted">ชื่อบัญชีแสดงผล (ไม่ระบุตัวตน): {displayHandle}</p>
+            <p className="text-xs font-display text-ink-muted break-all">
+              📧 อีเมลบัญชีผู้ใช้: {student.username}
+            </p>
           </div>
         )}
 
@@ -380,7 +388,7 @@ export function AuthModal({
                 />
                 {mode === 'login' && (
                   <p className="text-[11px] text-ink-muted mt-1">
-                    ต้องเป็นอีเมล @bcn.ac.th ที่สมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) แล้วเท่านั้น หากยังไม่เคยสมัคร กรุณาเลือกแท็บ “✨ สมัครสมาชิกใหม่” ก่อนค่ะ
+                    ต้องเป็นอีเมลที่สมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) แล้ว สามารถเข้าสู่ระบบได้จากทุกเครื่องพร้อมข้อมูลทั้งหมดค่ะ
                   </p>
                 )}
                 {mode === 'register' && (
@@ -390,7 +398,7 @@ export function AuthModal({
                 )}
               </div>
 
-              {mode !== 'reset' && (
+              {mode !== 'reset' && !isTypingGmailInLogin && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-xs font-display font-semibold text-ink">
@@ -410,8 +418,8 @@ export function AuthModal({
                   <div className="relative">
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
+                      required={!isTypingGmailInLogin}
+                      minLength={isTypingGmailInLogin ? undefined : 6}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
@@ -487,6 +495,7 @@ export function AuthModal({
               </button>
             )}
           </div>
+
           {!student.loggedIn && mode === 'reset' && (
             <button
               type="button"
@@ -506,3 +515,5 @@ export function AuthModal({
     </div>
   );
 }
+
+

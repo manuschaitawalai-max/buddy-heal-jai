@@ -13,7 +13,9 @@ import {
   addStressLogToCloud,
   addTestFeedbackToCloud,
   auth,
+  checkLinkedGmailExistsInCloud,
   checkRegisteredAppAccountInCloud,
+  clearActiveAccountBackupSession,
   clearChallengeDaysInCloud,
   clearCloudUserData,
   confirmPasswordResetFirebase,
@@ -22,8 +24,12 @@ import {
   ensureCloudUserProfile,
   getRegisteredAppAccountInCloud,
   isAppEmailUser,
+  loadActiveAccountBackupFromCloud,
+  loadAppAccountBackupFromCloud,
   loadUserCloudState,
   loginWithEmailFirebase,
+  pushAppAccountBackupToCloud,
+  pushAppStateToSyncedGmailCloud,
   registerAppAccountInCloud,
   registerWithEmailFirebase,
   reloadCurrentFirebaseUser,
@@ -31,7 +37,10 @@ import {
   saveAssessmentToCloud,
   saveChallengeDayToCloud,
   sendPasswordResetFirebase,
+  setActiveAccountBackupSession,
+  signInWithLinkedGmailInCloud,
   signOutFirebase,
+  signOutGmailSyncFirebase,
   subscribeAuth,
   syncAppUserStatsToCloud,
   syncMissingSubcollectionsToCloud,
@@ -87,6 +96,7 @@ import {
   hasMeaningfulProgress,
   is21DayCycleComplete,
   isDefaultPlaceholderName,
+  isGmailAddress,
   isUniversityEmail,
   mergeRicherState,
   normalizeWeeklyQuestWeeks,
@@ -263,6 +273,12 @@ export default function App() {
         setSyncMessage('☁️ กำลังบันทึกคลาวด์...');
         try {
           await task(user.uid);
+          if (curState.student.loggedIn) {
+            void pushAppAccountBackupToCloud(curState);
+            if (curState.student.linkedGmail) {
+              void pushAppStateToSyncedGmailCloud(curState);
+            }
+          }
           setSyncStatus('saved');
           setSyncMessage('☁️ ซิงค์คลาวด์สำเร็จ');
         } catch (err) {
@@ -275,14 +291,20 @@ export default function App() {
 
       if (curState.student.loggedIn && isUniversityEmail(curState.student.username)) {
         setSyncStatus('saving');
-        setSyncMessage('☁️ กำลังบันทึกสถิติลงฐานข้อมูล...');
+        setSyncMessage('☁️ กำลังบันทึกข้อมูลและสถิติลงฐานข้อมูล...');
         try {
-          await syncAppUserStatsToCloud(curState, statFallback?.eventKind ?? 'profile', {
-            mood: statFallback?.mood,
-            feedback: statFallback?.feedback,
-          });
+          await Promise.all([
+            syncAppUserStatsToCloud(curState, statFallback?.eventKind ?? 'profile', {
+              mood: statFallback?.mood,
+              feedback: statFallback?.feedback,
+            }),
+            pushAppAccountBackupToCloud(curState),
+          ]);
+          if (curState.student.linkedGmail) {
+            void pushAppStateToSyncedGmailCloud(curState);
+          }
           setSyncStatus('saved');
-          setSyncMessage('☁️ บันทึกสถิติลงฐานข้อมูลแล้ว');
+          setSyncMessage('☁️ บันทึกข้อมูลข้ามเครื่องลงฐานข้อมูลแล้ว');
         } catch (err) {
           console.error('App user stats sync failed:', err);
           setSyncStatus('offline');
@@ -353,16 +375,56 @@ export default function App() {
       setSyncMessage('☁️ กำลังซิงค์ข้อมูลและหัวใจ...');
 
       try {
-        const cloudState = await loadUserCloudState(fbUser.uid);
+        const [cloudState, acctLookup, cloudBackup] = await Promise.all([
+          loadUserCloudState(fbUser.uid),
+          emailKey
+            ? checkRegisteredAppAccountInCloud(emailKey)
+            : Promise.resolve({ status: 'not_found' as const }),
+          emailKey ? loadActiveAccountBackupFromCloud(emailKey) : Promise.resolve(null),
+        ]);
 
-        const merged = cloudState
+        let merged = cloudState
           ? mergeRicherState(cloudState, baseWithUser)
           : baseWithUser;
+        if (cloudBackup) {
+          merged = mergeRicherState(cloudBackup, merged);
+        }
+
+        const seedUsername =
+          seedMatch && !isDefaultPlaceholderName(seedMatch.student.name)
+            ? seedMatch.student.name.trim()
+            : '';
+        const cloudAccountUsername =
+          acctLookup.status === 'found' &&
+          acctLookup.record.displayName.trim().length >= 3 &&
+          !isDefaultPlaceholderName(acctLookup.record.displayName)
+            ? acctLookup.record.displayName.trim()
+            : '';
+        const resolvedBoundName =
+          seedUsername ||
+          cloudAccountUsername ||
+          (!isDefaultPlaceholderName(merged.student.name) ? merged.student.name.trim() : '') ||
+          handleName;
+
         merged.student.loggedIn = true;
         merged.student.uid = fbUser.uid;
         merged.student.username = fbUser.email || merged.student.username;
+        merged.student.name = resolvedBoundName;
         merged.student.authProvider = provider;
         merged.student.emailVerified = Boolean(fbUser.emailVerified);
+
+        if (emailKey) {
+          const allLocal = loadLocalAccounts();
+          allLocal[emailKey] = {
+            username: merged.student.username || emailKey,
+            uid: fbUser.uid,
+            passwordHash: allLocal[emailKey]?.passwordHash || '',
+            createdAt: allLocal[emailKey]?.createdAt || Date.now(),
+            updatedAt: Date.now(),
+            appState: merged,
+          };
+          saveLocalAccounts(allLocal);
+        }
 
         appStateRef.current = merged;
         setAppState(merged);
@@ -373,6 +435,7 @@ export default function App() {
 
         await ensureCloudUserProfile(fbUser.uid, merged);
         await syncMissingSubcollectionsToCloud(fbUser.uid, cloudState, merged);
+        void pushAppAccountBackupToCloud(merged);
 
         setSyncStatus('saved');
         setSyncMessage('☁️ ซิงค์คลาวด์สำเร็จ (ใช้ได้ทุกเครื่อง)');
@@ -412,6 +475,7 @@ export default function App() {
       if (!active || auth.currentUser) return;
       if (lookup.status === 'not_found') {
         clearSessionMarker();
+        clearActiveAccountBackupSession();
         const resetStudentState: AppState = {
           ...candidate,
           student: {
@@ -429,6 +493,25 @@ export default function App() {
         appStateRef.current = resetStudentState;
         setAppState(resetStudentState);
         persistLocalState(resetStudentState);
+        return;
+      }
+
+      const cloudBackup = await loadActiveAccountBackupFromCloud(candidate.student.username);
+      if (!active || auth.currentUser) return;
+      if (cloudBackup) {
+        const syncedState = mergeRicherState(cloudBackup, appStateRef.current);
+        syncedState.student.loggedIn = true;
+        syncedState.student.username = candidate.student.username;
+        if (lookup.status === 'found' && lookup.record.displayName.trim().length >= 3) {
+          syncedState.student.name = lookup.record.displayName.trim();
+        }
+        appStateRef.current = syncedState;
+        setAppState(syncedState);
+        persistLocalState(syncedState);
+        setSyncStatus('saved');
+        setSyncMessage('☁️ ซิงค์ข้อมูลข้ามเครื่องอัปเดตล่าสุดแล้ว');
+      } else {
+        void pushAppAccountBackupToCloud(candidate);
       }
     };
 
@@ -443,13 +526,19 @@ export default function App() {
       if (!cur.student.loggedIn && session?.loggedIn && session.username) {
         const acc = accounts[session.username.toLowerCase()];
         if (acc?.appState) {
-          const restored = mergeRicherState(acc.appState, mainState);
+          let restored = mergeRicherState(acc.appState, mainState);
           if (isUniversityEmail(restored.student.username)) {
             const lookup = await checkRegisteredAppAccountInCloud(restored.student.username);
             if (!active) return;
             if (lookup.status === 'not_found') {
               clearSessionMarker();
+              clearActiveAccountBackupSession();
               return;
+            }
+            const cloudBackup = await loadActiveAccountBackupFromCloud(restored.student.username);
+            if (!active) return;
+            if (cloudBackup) {
+              restored = mergeRicherState(cloudBackup, restored);
             }
             if (lookup.status === 'found' && lookup.record.displayName.trim().length >= 3) {
               restored.student.name = lookup.record.displayName.trim();
@@ -461,7 +550,7 @@ export default function App() {
           persistLocalState(restored);
           if (isUniversityEmail(restored.student.username)) {
             setSyncStatus('saved');
-            setSyncMessage('☁️ บันทึกสถิติลงฐานข้อมูลแล้ว');
+            setSyncMessage('☁️ บันทึกข้อมูลข้ามเครื่องลงฐานข้อมูลแล้ว');
           }
           return;
         }
@@ -1395,6 +1484,112 @@ export default function App() {
     }
   };
 
+  const mapGmailSyncError = (err: unknown): string => {
+    const msg = err instanceof Error ? err.message : '';
+    switch (msg) {
+      case 'GMAIL_NOT_VERIFIED':
+        return 'บัญชี Gmail นี้ยังไม่ได้ยืนยันอีเมลกับ Google กรุณาเลือกบัญชี Gmail ที่ยืนยันแล้วค่ะ';
+      case 'GMAIL_NOT_LINKED':
+        return 'ไม่พบบัญชีอีเมลนี้ในระบบ กรุณาใช้อีเมล @bcn.ac.th ที่สมัครสมาชิกแล้ว หรือสมัครสมาชิกใหม่ด้วยอีเมล @bcn.ac.th ก่อนค่ะ';
+      case 'GMAIL_MISMATCH':
+        return 'บัญชีที่เลือกในหน้าต่างยืนยันไม่ตรงกับอีเมลที่กรอก กรุณาเลือกบัญชีให้ตรงกันค่ะ';
+      case 'SYNC_STATE_NOT_FOUND':
+        return 'ไม่พบข้อมูลของบัญชีนี้ในระบบ กรุณาเข้าสู่ระบบด้วยอีเมล @bcn.ac.th ที่ใช้สมัครค่ะ';
+      default:
+        break;
+    }
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    switch (code) {
+      case 'auth/popup-closed-by-user':
+        return 'ปิดหน้าต่างยืนยันบัญชีก่อนดำเนินการเสร็จสิ้น กรุณากดลองใหม่อีกครั้งค่ะ';
+      case 'auth/popup-blocked':
+        return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัปยืนยันบัญชี กรุณาอนุญาตป๊อปอัปแล้วลองใหม่อีกครั้งค่ะ';
+      case 'auth/network-request-failed':
+        return 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่อีกครั้งค่ะ';
+      default:
+        return 'ไม่สามารถเข้าสู่ระบบด้วยอีเมลนี้ได้ กรุณาลองใหม่อีกครั้งค่ะ';
+    }
+  };
+
+  const handleLoginWithSyncedGmail = useCallback(
+    async (preferredGmailHint?: string): Promise<string | null> => {
+      try {
+        setSyncStatus('saving');
+        setSyncMessage('☁️ กำลังตรวจสอบและดึงข้อมูลบัญชี...');
+        const { state: cloudSyncedState, gmail, displayName } =
+          await signInWithLinkedGmailInCloud(preferredGmailHint);
+
+        const accounts = loadLocalAccounts();
+        const bcnKey = cloudSyncedState.student.username.trim().toLowerCase();
+        const localAcc = bcnKey ? accounts[bcnKey] : undefined;
+        let merged = localAcc?.appState
+          ? mergeRicherState(cloudSyncedState, localAcc.appState)
+          : cloudSyncedState;
+
+        if (
+          !appStateRef.current.student.loggedIn &&
+          hasMeaningfulProgress(appStateRef.current)
+        ) {
+          merged = mergeRicherState(merged, appStateRef.current);
+        }
+
+        merged = {
+          ...merged,
+          pdpaConsent: {
+            accepted: true,
+            acceptedAt: merged.pdpaConsent?.acceptedAt || Date.now(),
+            version: '1.0',
+          },
+          student: {
+            ...merged.student,
+            loggedIn: true,
+            username: bcnKey,
+            name: displayName || merged.student.name,
+            studentId: '',
+            year: '',
+            ward: '',
+            linkedGmail: gmail,
+            lastGmailSyncAt: Date.now(),
+          },
+        };
+
+        if (bcnKey) {
+          accounts[bcnKey] = {
+            username: bcnKey,
+            uid: accounts[bcnKey]?.uid || merged.student.uid || `local_${bcnKey}`,
+            passwordHash: accounts[bcnKey]?.passwordHash || '',
+            createdAt: accounts[bcnKey]?.createdAt || Date.now(),
+            updatedAt: Date.now(),
+            appState: merged,
+          };
+          saveLocalAccounts(accounts);
+        }
+
+        appStateRef.current = merged;
+        setAppState(merged);
+        persistLocalState(merged);
+        if (hasCompletedTodayPreTest(merged)) {
+          setCurrentView('home');
+        }
+        setAuthModalOpen(false);
+        setSyncStatus('saved');
+        setSyncMessage('☁️ ซิงค์ข้อมูลข้ามเครื่องสำเร็จ');
+        void pushAppStateToSyncedGmailCloud(merged);
+        void syncAppUserStatsToCloud(merged, 'profile');
+        showToast('☁️', `ยินดีต้อนรับกลับมาค่ะ ${merged.student.name}`);
+        return null;
+      } catch (err) {
+        setSyncStatus('offline');
+        setSyncMessage('💾 บันทึกในเครื่องพร้อมใช้งาน');
+        return mapGmailSyncError(err);
+      }
+    },
+    [showToast]
+  );
+
   const handleSubmitEmailAuth = useCallback(
     async ({
       mode,
@@ -1410,9 +1605,23 @@ export default function App() {
       pdpaAccepted: boolean;
     }): Promise<string | null> => {
       const cleanEmail = email.trim().toLowerCase();
-      if (!cleanEmail) return 'กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ';
-      if (!isUniversityEmail(cleanEmail)) {
+      if (!cleanEmail) {
+        return 'กรุณากรอกอีเมล @bcn.ac.th ของคุณค่ะ';
+      }
+      const isGmailCandidate = mode === 'login' && isGmailAddress(cleanEmail);
+      if (!isUniversityEmail(cleanEmail) && !isGmailCandidate) {
         return 'กรุณาใช้อีเมล @bcn.ac.th เท่านั้นค่ะ';
+      }
+
+      if (mode === 'login' && isGmailCandidate) {
+        const linked = await checkLinkedGmailExistsInCloud(cleanEmail);
+        if (!linked.exists) {
+          return 'กรุณาใช้อีเมล @bcn.ac.th ที่สมัครสมาชิกแล้ว หรือสมัครสมาชิกใหม่ด้วยอีเมล @bcn.ac.th ก่อนค่ะ';
+        }
+        if (!pdpaAccepted) {
+          return 'กรุณาติ๊กยืนยันรับทราบเจตจำนงจริยธรรมการวิจัยและการเก็บข้อมูลเป็นความลับก่อนเข้าใช้งานค่ะ';
+        }
+        return await handleLoginWithSyncedGmail(cleanEmail);
       }
 
       const accounts = loadLocalAccounts();
@@ -1423,7 +1632,8 @@ export default function App() {
       const completeDatabaseTrackedEntry = async (
         targetState: AppState,
         pwdHash: string,
-        toastMsg: string
+        toastMsg: string,
+        backupCredentials?: { email: string; password: string }
       ) => {
         accounts[key] = {
           username: cleanEmail,
@@ -1442,11 +1652,17 @@ export default function App() {
         }
         setAuthModalOpen(false);
         setSyncStatus('saving');
-        setSyncMessage('☁️ กำลังบันทึกสถิติลงฐานข้อมูล...');
-        void syncAppUserStatsToCloud(targetState, 'profile')
+        setSyncMessage('☁️ กำลังบันทึกข้อมูลและสถิติลงฐานข้อมูล...');
+        if (targetState.student.linkedGmail) {
+          void pushAppStateToSyncedGmailCloud(targetState);
+        }
+        Promise.all([
+          syncAppUserStatsToCloud(targetState, 'profile'),
+          pushAppAccountBackupToCloud(targetState, backupCredentials),
+        ])
           .then(() => {
             setSyncStatus('saved');
-            setSyncMessage('☁️ บันทึกสถิติลงฐานข้อมูลแล้ว');
+            setSyncMessage('☁️ บันทึกข้อมูลข้ามเครื่องลงฐานข้อมูลแล้ว');
           })
           .catch(() => {
             setSyncStatus('offline');
@@ -1461,7 +1677,9 @@ export default function App() {
         }
         try {
           const fbUser = await loginWithEmailFirebase(cleanEmail, password);
+          await setActiveAccountBackupSession(cleanEmail, password);
           await syncWithFirebaseUser(fbUser);
+          void pushAppAccountBackupToCloud(appStateRef.current, { email: cleanEmail, password });
           setAuthModalOpen(false);
           showToast(
             '☁️',
@@ -1481,24 +1699,62 @@ export default function App() {
               return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
             }
 
+            if (cloudAuth.status === 'ok') {
+              const cloudBackup = await loadAppAccountBackupFromCloud(cleanEmail, password);
+              const guestOrCurrent = appStateRef.current.student.loggedIn
+                ? null
+                : appStateRef.current;
+              let merged = foundLocal?.appState
+                ? mergeRicherState(cloudBackup, foundLocal.appState)
+                : cloudBackup
+                  ? mergeRicherState(cloudBackup, guestOrCurrent)
+                  : hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
+                    ? { ...appStateRef.current }
+                    : createDefaultState();
+
+              if (guestOrCurrent && foundLocal?.appState) {
+                merged = mergeRicherState(merged, guestOrCurrent);
+              }
+
+              merged = {
+                ...merged,
+                pdpaConsent: {
+                  accepted: true,
+                  acceptedAt: merged.pdpaConsent?.acceptedAt || Date.now(),
+                  version: '1.0',
+                },
+                student: {
+                  ...merged.student,
+                  loggedIn: true,
+                  username: cleanEmail,
+                  name: cloudAuth.displayName,
+                  studentId: '',
+                  year: '',
+                  ward: '',
+                  authProvider: 'local',
+                },
+              };
+
+              await completeDatabaseTrackedEntry(
+                merged,
+                foundLocal?.passwordHash || pwdHash,
+                `ยินดีต้อนรับกลับมาค่ะ ${cloudAuth.displayName}`,
+                { email: cleanEmail, password }
+              );
+              return null;
+            }
+
             if (foundLocal) {
               const savedLocalName = (foundLocal.appState?.student?.name || '').trim();
               const hasValidLocalUsername =
                 savedLocalName.length >= 3 && !isDefaultPlaceholderName(savedLocalName);
 
-              if (cloudAuth.status === 'unavailable') {
-                if (foundLocal.passwordHash && foundLocal.passwordHash !== pwdHash) {
-                  return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
-                }
-                if (!hasValidLocalUsername) {
-                  return 'บัญชีนี้ยังไม่ได้ตั้งชื่อผู้ใช้งาน (Username) กรุณาเปลี่ยนไปแท็บ “สมัครสมาชิกใหม่” เพื่อสมัครและตั้ง Username ก่อนเข้าสู่ระบบค่ะ';
-                }
+              if (foundLocal.passwordHash && foundLocal.passwordHash !== pwdHash) {
+                return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
               }
-
-              const restoredName =
-                cloudAuth.status === 'ok'
-                  ? cloudAuth.displayName
-                  : savedLocalName;
+              if (!hasValidLocalUsername) {
+                return 'บัญชีนี้ยังไม่ได้ตั้งชื่อผู้ใช้งาน (Username) กรุณาเปลี่ยนไปแท็บ “สมัครสมาชิกใหม่” เพื่อสมัครและตั้ง Username ก่อนเข้าสู่ระบบค่ะ';
+              }
 
               const restored: AppState = mergeRicherState(
                 foundLocal.appState,
@@ -1506,7 +1762,7 @@ export default function App() {
               );
               restored.student.loggedIn = true;
               restored.student.username = cleanEmail;
-              restored.student.name = restoredName;
+              restored.student.name = savedLocalName;
               restored.student.studentId = '';
               restored.student.year = '';
               restored.student.ward = '';
@@ -1521,44 +1777,13 @@ export default function App() {
               await completeDatabaseTrackedEntry(
                 restored,
                 foundLocal.passwordHash || pwdHash,
-                `ยินดีต้อนรับกลับมาค่ะ ${restored.student.name}`
+                `ยินดีต้อนรับกลับมาค่ะ ${restored.student.name}`,
+                { email: cleanEmail, password }
               );
               return null;
             }
 
-            if (cloudAuth.status === 'unavailable') {
-              return 'ไม่สามารถตรวจสอบบัญชีได้ในขณะนี้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้งค่ะ';
-            }
-
-            const baseSource =
-              hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
-                ? { ...appStateRef.current }
-                : createDefaultState();
-            const restoredFromCloud: AppState = {
-              ...baseSource,
-              pdpaConsent: {
-                accepted: true,
-                acceptedAt: baseSource.pdpaConsent?.acceptedAt || Date.now(),
-                version: '1.0',
-              },
-              student: {
-                loggedIn: true,
-                username: cleanEmail,
-                name: cloudAuth.displayName,
-                studentId: '',
-                year: '',
-                ward: '',
-                uid: '',
-                authProvider: 'local',
-                emailVerified: false,
-              },
-            };
-            await completeDatabaseTrackedEntry(
-              restoredFromCloud,
-              pwdHash,
-              `ยินดีต้อนรับกลับมาค่ะ ${cloudAuth.displayName}`
-            );
-            return null;
+            return 'ไม่สามารถตรวจสอบบัญชีได้ในขณะนี้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้งค่ะ';
           }
 
           const code =
@@ -1577,9 +1802,13 @@ export default function App() {
               const foundLocal = accounts[key];
               const savedLocalName = cloudAuth.displayName;
               const pwdHash = await hashPasswordText(password);
-              const migratedSeed: AppState = foundLocal
+              const cloudBackup = await loadAppAccountBackupFromCloud(cleanEmail, password);
+              const baseMerged = foundLocal
+                ? mergeRicherState(cloudBackup, foundLocal.appState)
+                : cloudBackup;
+              const migratedSeed: AppState = baseMerged
                 ? mergeRicherState(
-                    foundLocal.appState,
+                    baseMerged,
                     appStateRef.current.student.loggedIn ? null : appStateRef.current
                   )
                 : hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
@@ -1606,7 +1835,9 @@ export default function App() {
                   password,
                   savedLocalName
                 );
+                await setActiveAccountBackupSession(cleanEmail, password);
                 await syncWithFirebaseUser(migratedUser);
+                void pushAppAccountBackupToCloud(appStateRef.current, { email: cleanEmail, password });
                 setAuthModalOpen(false);
                 showToast('☁️', 'อัปเกรดบัญชีและซิงค์ข้อมูลขึ้นคลาวด์แล้ว ใช้ได้ทุกเครื่องค่ะ!');
                 return null;
@@ -1617,7 +1848,8 @@ export default function App() {
                   await completeDatabaseTrackedEntry(
                     migratedSeed,
                     pwdHash,
-                    `ยินดีต้อนรับกลับมาค่ะ ${savedLocalName}`
+                    `ยินดีต้อนรับกลับมาค่ะ ${savedLocalName}`,
+                    { email: cleanEmail, password }
                   );
                   return null;
                 }
@@ -1710,7 +1942,9 @@ export default function App() {
           setAppState(nextState);
           persistLocalState(nextState);
 
+          await setActiveAccountBackupSession(cleanEmail, password);
           await syncWithFirebaseUser(fbUser);
+          void pushAppAccountBackupToCloud(appStateRef.current, { email: cleanEmail, password });
           setAuthModalOpen(false);
           showToast('✨', `สมัครสมาชิกสำเร็จ! ยินดีต้อนรับ ${handleName}`);
           return null;
@@ -1722,7 +1956,8 @@ export default function App() {
             await completeDatabaseTrackedEntry(
               nextState,
               pwdHash,
-              `สมัครสมาชิกสำเร็จ! ยินดีต้อนรับ ${handleName}`
+              `สมัครสมาชิกสำเร็จ! ยินดีต้อนรับ ${handleName}`,
+              { email: cleanEmail, password }
             );
             return null;
           }
@@ -1741,7 +1976,7 @@ export default function App() {
       setAuthModalOpen(false);
       return null;
     },
-    [showToast, syncWithFirebaseUser]
+    [handleLoginWithSyncedGmail, showToast, syncWithFirebaseUser]
   );
 
   const handleResendVerification = useCallback(async (): Promise<string | null> => {
@@ -1897,7 +2132,13 @@ export default function App() {
     } catch {
       // Ignore Firebase signout error
     }
+    try {
+      await signOutGmailSyncFirebase();
+    } catch {
+      // Ignore Gmail sync signout error
+    }
     clearSessionMarker();
+    clearActiveAccountBackupSession();
     clearLocalCurrentState();
     try {
       window.sessionStorage.removeItem(GUEST_ENTRY_SESSION_KEY);
@@ -1993,6 +2234,8 @@ export default function App() {
             activityTitle="Buddy Heal Jai (บัดดี้ฮีลใจ)"
             initialNeeds={appState.userNeeds}
             isLoggedIn={appState.student.loggedIn}
+            studentName={appState.student.name}
+            studentEmail={appState.student.username}
             onOpenAuth={() => setAuthModalOpen(true)}
             onSavePreStress={(score, safety, answers, needs) =>
               handleSavePrePostStress('pre', score, safety, answers, needs)

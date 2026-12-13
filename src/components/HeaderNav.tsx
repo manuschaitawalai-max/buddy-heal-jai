@@ -56,6 +56,13 @@ export function HeaderNav({
   onToggleSound,
 }: HeaderNavProps) {
   const isLocked = gateStage !== null;
+  const displayHandle = student.loggedIn
+    ? !isDefaultPlaceholderName(student.name)
+      ? student.name
+      : student.username
+        ? student.username.split('@')[0]
+        : DEFAULT_STUDENT_NAME
+    : '';
   const syncBadgeClass =
     syncStatus === 'saving'
       ? 'bg-sky-50 text-sky-700 border-sky-200'
@@ -83,19 +90,13 @@ export function HeaderNav({
                 </span>
               </span>
               <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
-                <span className="text-[11px] text-ink-muted hidden xl:inline truncate">
+                <span className="text-[11px] font-display font-semibold text-sky-800 truncate max-w-[140px] sm:max-w-[220px]">
                   {student.loggedIn
-                    ? `${
-                        !isDefaultPlaceholderName(student.name)
-                          ? student.name
-                          : student.username
-                            ? student.username.split('@')[0]
-                            : DEFAULT_STUDENT_NAME
-                      } • ข้อมูลเป็นความลับ`
+                    ? `👤 ${displayHandle}`
                     : 'ป้องกันและเยียวยาความเครียด • 21 วัน'}
                 </span>
                 <span
-                  className={`text-[10px] font-display px-2 py-0.5 rounded-full border whitespace-nowrap truncate max-w-[140px] sm:max-w-[200px] ${syncBadgeClass}`}
+                  className={`hidden sm:inline-block text-[10px] font-display px-2 py-0.5 rounded-full border whitespace-nowrap truncate max-w-[160px] ${syncBadgeClass}`}
                 >
                   {syncMessage}
                 </span>
@@ -142,14 +143,8 @@ export function HeaderNav({
                 className="min-h-[38px] px-2 sm:px-3 py-1.5 rounded-full bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-200 text-[11px] sm:text-xs font-display font-semibold transition flex items-center gap-1 whitespace-nowrap"
               >
                 <span>👤</span>
-                <span className="max-w-[74px] sm:max-w-[130px] truncate">
-                  {student.loggedIn
-                    ? !isDefaultPlaceholderName(student.name)
-                      ? student.name
-                      : student.username
-                        ? student.username.split('@')[0]
-                        : 'บัญชีของฉัน'
-                    : 'เข้าสู่ระบบ'}
+                <span className="max-w-[105px] sm:max-w-[180px] truncate">
+                  {student.loggedIn ? displayHandle || 'บัญชีของฉัน' : 'เข้าสู่ระบบ'}
                 </span>
               </button>
             )}

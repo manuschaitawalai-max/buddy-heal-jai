@@ -763,6 +763,109 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["accountHash", "usernameHash", "displayName", "passwordVerifier", "createdAt"]
+    },
+    "AppGmailLink": {
+      "title": "AppGmailLink",
+      "description": "Non-PII SHA-256 link binding a verified Gmail account to an already-registered @bcn.ac.th application account for cross-device login.",
+      "type": "object",
+      "properties": {
+        "gmailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "accountHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "googleUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "passwordVerifier": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gmailHash", "accountHash", "googleUid", "displayName", "passwordVerifier", "createdAt", "updatedAt"]
+    },
+    "AppSyncedState": {
+      "title": "AppSyncedState",
+      "description": "Owner-only cloud backup of full application progress bound to a verified Google Sync UID for cross-device restore.",
+      "type": "object",
+      "properties": {
+        "syncUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "stateJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120000
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["syncUid", "accountHash", "displayName", "stateJson", "createdAt", "updatedAt"]
+    },
+    "AppAccountBackup": {
+      "title": "AppAccountBackup",
+      "description": "Automatic cross-device cloud state backup for registered @bcn.ac.th accounts keyed by a non-PII SHA-256 account+password digest.",
+      "type": "object",
+      "properties": {
+        "backupKey": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "accountHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "stateJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120000
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["backupKey", "accountHash", "displayName", "stateJson", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -825,6 +928,18 @@
     "/appAccounts/{accountHash}": {
       "schema": { "$ref": "#/entities/AppAccountEntry" },
       "description": "Non-PII registered @bcn.ac.th account verification record enforcing registration and Username setup prior to login."
+    },
+    "/appGmailLinks/{gmailHash}": {
+      "schema": { "$ref": "#/entities/AppGmailLink" },
+      "description": "Non-PII SHA-256 link binding a verified Gmail account to a registered @bcn.ac.th account for cross-device login."
+    },
+    "/appSyncedStates/{syncUid}": {
+      "schema": { "$ref": "#/entities/AppSyncedState" },
+      "description": "Owner-only cross-device state backup bound to a verified Google Sync UID."
+    },
+    "/appAccountBackups/{backupKey}": {
+      "schema": { "$ref": "#/entities/AppAccountBackup" },
+      "description": "Automatic cross-device cloud state backup for registered @bcn.ac.th accounts."
     }
   }
 }

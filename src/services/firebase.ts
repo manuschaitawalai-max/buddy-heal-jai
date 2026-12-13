@@ -64,7 +64,9 @@ import {
   getUnlockedStage,
   is21DayCycleComplete,
   isDefaultPlaceholderName,
+  isGmailAddress,
   isUniversityEmail,
+  mergeWithDefaultState,
   normalizeWeeklyQuestWeeks,
 } from '../utils/helpers';
 import { classifyStressTier, STRESS_TIER_META } from '../utils/stressSegmentation';
@@ -88,6 +90,14 @@ export const adminDb = getFirestore(adminApp, configuredDbId);
 const adminDefaultFallbackDb: Firestore | null =
   configuredDbId !== '(default)' ? getFirestore(adminApp) : null;
 export const adminAuth = initializeAuth(adminApp, {
+  persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
+
+// Isolated Third Firebase App: strictly for user cross-device Gmail Sync (separate from adminAuth & primary @bcn.ac.th auth)
+const syncApp = initializeApp(firebaseConfig, 'bhj-gmail-sync');
+export const syncDb = getFirestore(syncApp, configuredDbId);
+export const syncAuth = initializeAuth(syncApp, {
   persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
   popupRedirectResolver: browserPopupRedirectResolver,
 });
@@ -1589,6 +1599,505 @@ export async function verifyAppAccountLoginInCloud(
     return { status: 'wrong_password' };
   }
   return { status: 'ok', displayName: rec.displayName.trim() };
+}
+
+function serializeAppStateForCloudSync(state: AppState): string {
+  const safeState: AppState = {
+    ...state,
+    student: {
+      ...state.student,
+      loggedIn: true,
+      studentId: '',
+      year: '',
+      ward: '',
+    },
+  };
+  let json = JSON.stringify(safeState);
+  if (json.length <= 118000) return json;
+  const trimmed: AppState = {
+    ...safeState,
+    moodHistory: safeState.moodHistory.slice(0, 60),
+    stressHistory: safeState.stressHistory.slice(0, 40),
+    journalEntries: safeState.journalEntries.slice(0, 30),
+    favoriteAffirmations: safeState.favoriteAffirmations.slice(0, 40),
+    referralRequests: safeState.referralRequests.slice(0, 20),
+    testFeedbacks: safeState.testFeedbacks.slice(0, 20),
+  };
+  json = JSON.stringify(trimmed);
+  return json.slice(0, 118000);
+}
+
+const BACKUP_SESSION_KEY = 'bhj_acct_backup_ctx_v1';
+
+interface ActiveAccountBackupContext {
+  accountHash: string;
+  backupKey: string;
+}
+
+let inMemoryBackupCtx: ActiveAccountBackupContext | null = null;
+
+async function deriveAccountBackupCredentials(
+  email: string,
+  password: string
+): Promise<ActiveAccountBackupContext> {
+  const cleanEmail = email.trim().toLowerCase();
+  const [accountHash, passwordVerifier] = await Promise.all([
+    sha256Hex(`bhj_acct_${cleanEmail}`),
+    sha256Hex(`bhj_pwd_${cleanEmail}:${password}`),
+  ]);
+  const backupKey = await sha256Hex(`bhj_backup_${accountHash}:${passwordVerifier}`);
+  return { accountHash, backupKey };
+}
+
+export async function setActiveAccountBackupSession(
+  email: string,
+  password: string
+): Promise<ActiveAccountBackupContext | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail) || !password) return null;
+  const ctx = await deriveAccountBackupCredentials(cleanEmail, password);
+  inMemoryBackupCtx = ctx;
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(BACKUP_SESSION_KEY, JSON.stringify(ctx));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  return ctx;
+}
+
+export function clearActiveAccountBackupSession(): void {
+  inMemoryBackupCtx = null;
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(BACKUP_SESSION_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function getActiveAccountBackupSession(): ActiveAccountBackupContext | null {
+  if (inMemoryBackupCtx) return inMemoryBackupCtx;
+  try {
+    if (typeof window !== 'undefined') {
+      const raw = window.localStorage.getItem(BACKUP_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ActiveAccountBackupContext>;
+        if (
+          typeof parsed.accountHash === 'string' &&
+          /^[a-f0-9]{64}$/.test(parsed.accountHash) &&
+          typeof parsed.backupKey === 'string' &&
+          /^[a-f0-9]{64}$/.test(parsed.backupKey)
+        ) {
+          inMemoryBackupCtx = {
+            accountHash: parsed.accountHash,
+            backupKey: parsed.backupKey,
+          };
+          return inMemoryBackupCtx;
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+export async function loadAppAccountBackupFromCloud(
+  email: string,
+  password: string
+): Promise<AppState | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail) || !password) return null;
+  const ctx = await setActiveAccountBackupSession(cleanEmail, password);
+  if (!ctx) return null;
+  return loadAppAccountBackupByContext(ctx);
+}
+
+export async function loadActiveAccountBackupFromCloud(
+  expectedEmail: string
+): Promise<AppState | null> {
+  const cleanEmail = expectedEmail.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail)) return null;
+  const ctx = getActiveAccountBackupSession();
+  if (!ctx) return null;
+  const expectedHash = await sha256Hex(`bhj_acct_${cleanEmail}`);
+  if (ctx.accountHash !== expectedHash) return null;
+  return loadAppAccountBackupByContext(ctx);
+}
+
+async function loadAppAccountBackupByContext(
+  ctx: ActiveAccountBackupContext
+): Promise<AppState | null> {
+  try {
+    const snap = await getDoc(doc(db, 'appAccountBackups', ctx.backupKey));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const rawJson = String(d.stateJson || '{}');
+    const parsed = JSON.parse(rawJson) as Partial<AppState>;
+    const restored = mergeWithDefaultState(parsed);
+    const displayName = String(d.displayName || '').trim();
+    if (displayName.length >= 3 && !isDefaultPlaceholderName(displayName)) {
+      restored.student.name = displayName;
+    }
+    return restored;
+  } catch {
+    return null;
+  }
+}
+
+export async function pushAppAccountBackupToCloud(
+  state: AppState,
+  credentials?: { email: string; password: string }
+): Promise<boolean> {
+  const cleanEmail = (credentials?.email || state.student.username || '').trim().toLowerCase();
+  if (!state.student.loggedIn || !isUniversityEmail(cleanEmail)) {
+    return false;
+  }
+
+  let ctx: ActiveAccountBackupContext | null = null;
+  if (credentials?.password) {
+    ctx = await setActiveAccountBackupSession(cleanEmail, credentials.password);
+  } else {
+    const existingCtx = getActiveAccountBackupSession();
+    if (existingCtx) {
+      const expectedHash = await sha256Hex(`bhj_acct_${cleanEmail}`);
+      if (existingCtx.accountHash === expectedHash) {
+        ctx = existingCtx;
+      }
+    }
+  }
+  if (!ctx) return false;
+
+  const displayName = clampStr(
+    !isDefaultPlaceholderName(state.student.name) ? state.student.name : cleanEmail.split('@')[0],
+    40
+  );
+  if (displayName.length < 3) return false;
+
+  const stateJson = serializeAppStateForCloudSync(state);
+  const backupRef = doc(db, 'appAccountBackups', ctx.backupKey);
+  try {
+    const existingSnap = await getDoc(backupRef).catch(() => null);
+    if (existingSnap?.exists()) {
+      await updateDoc(backupRef, {
+        displayName,
+        stateJson,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(backupRef, {
+        backupKey: ctx.backupKey,
+        accountHash: ctx.accountHash,
+        displayName,
+        stateJson,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (err) {
+    console.warn('Could not sync cross-device account backup:', err);
+    return false;
+  }
+}
+
+export async function signOutGmailSyncFirebase(): Promise<void> {
+  await fbSignOut(syncAuth).catch(() => {});
+}
+
+export async function checkLinkedGmailExistsInCloud(
+  gmail: string
+): Promise<{ exists: boolean; displayName: string; accountHash: string; googleUid: string }> {
+  const cleanGmail = gmail.trim().toLowerCase();
+  if (!cleanGmail || (!isGmailAddress(cleanGmail) && !cleanGmail.includes('@'))) {
+    return { exists: false, displayName: '', accountHash: '', googleUid: '' };
+  }
+  const gmailHash = await sha256Hex(`bhj_gmail_${cleanGmail}`);
+  try {
+    const snap = await getDoc(doc(syncDb, 'appGmailLinks', gmailHash));
+    if (!snap.exists()) {
+      return { exists: false, displayName: '', accountHash: '', googleUid: '' };
+    }
+    const d = snap.data();
+    return {
+      exists: true,
+      displayName: String(d.displayName || ''),
+      accountHash: String(d.accountHash || ''),
+      googleUid: String(d.googleUid || ''),
+    };
+  } catch {
+    return { exists: false, displayName: '', accountHash: '', googleUid: '' };
+  }
+}
+
+export async function linkAndSyncGmailForAppAccount(
+  state: AppState,
+  preferredGmailHint?: string
+): Promise<{ linkedGmail: string; lastGmailSyncAt: number; syncedState: AppState }> {
+  const cleanBcnEmail = state.student.username.trim().toLowerCase();
+  if (!state.student.loggedIn || !isUniversityEmail(cleanBcnEmail)) {
+    throw new Error('REQUIRES_BCN_ACCOUNT');
+  }
+
+  const acctLookup = await checkRegisteredAppAccountInCloud(cleanBcnEmail);
+  if (acctLookup.status !== 'found') {
+    throw new Error('ACCOUNT_NOT_REGISTERED');
+  }
+  const acctRecord = acctLookup.record;
+  const displayName = clampStr(
+    (!isDefaultPlaceholderName(state.student.name) ? state.student.name : acctRecord.displayName) ||
+      acctRecord.displayName,
+    40
+  );
+  if (displayName.length < 3) {
+    throw new Error('USERNAME_REQUIRED');
+  }
+
+  const provider = new GoogleAuthProvider();
+  provider.addScope('email');
+  provider.addScope('profile');
+  const cleanHint = (preferredGmailHint || state.student.linkedGmail || '').trim().toLowerCase();
+  provider.setCustomParameters({
+    prompt: 'select_account',
+    ...(cleanHint ? { login_hint: cleanHint } : {}),
+  });
+
+  const cred = await signInWithPopup(syncAuth, provider, browserPopupRedirectResolver);
+  const googleUser = cred.user;
+  const linkedGmail = (googleUser.email || '').trim().toLowerCase();
+  if (!linkedGmail || !googleUser.emailVerified) {
+    await fbSignOut(syncAuth).catch(() => {});
+    throw new Error('GMAIL_NOT_VERIFIED');
+  }
+
+  const gmailHash = await sha256Hex(`bhj_gmail_${linkedGmail}`);
+  const existingLinkSnap = await getDoc(doc(syncDb, 'appGmailLinks', gmailHash)).catch(() => null);
+  if (existingLinkSnap?.exists()) {
+    const existingData = existingLinkSnap.data();
+    if (String(existingData.accountHash || '') !== acctRecord.accountHash) {
+      await fbSignOut(syncAuth).catch(() => {});
+      throw new Error('GMAIL_LINKED_TO_OTHER_ACCOUNT');
+    }
+  }
+
+  const syncTimestamp = Date.now();
+  const updatedState: AppState = {
+    ...state,
+    student: {
+      ...state.student,
+      loggedIn: true,
+      username: cleanBcnEmail,
+      name: displayName,
+      linkedGmail,
+      lastGmailSyncAt: syncTimestamp,
+    },
+  };
+  const stateJson = serializeAppStateForCloudSync(updatedState);
+
+  const linkRef = doc(syncDb, 'appGmailLinks', gmailHash);
+  const stateRef = doc(syncDb, 'appSyncedStates', googleUser.uid);
+
+  try {
+    if (existingLinkSnap?.exists()) {
+      await updateDoc(linkRef, {
+        displayName,
+        passwordVerifier: acctRecord.passwordVerifier,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(linkRef, {
+        gmailHash,
+        accountHash: acctRecord.accountHash,
+        googleUid: googleUser.uid,
+        displayName,
+        passwordVerifier: acctRecord.passwordVerifier,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const existingStateSnap = await getDoc(stateRef).catch(() => null);
+    if (existingStateSnap?.exists()) {
+      await updateDoc(stateRef, {
+        displayName,
+        stateJson,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(stateRef, {
+        syncUid: googleUser.uid,
+        accountHash: acctRecord.accountHash,
+        displayName,
+        stateJson,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `appSyncedStates/${googleUser.uid}`, syncAuth);
+  }
+
+  return {
+    linkedGmail,
+    lastGmailSyncAt: syncTimestamp,
+    syncedState: updatedState,
+  };
+}
+
+export async function pushAppStateToSyncedGmailCloud(state: AppState): Promise<boolean> {
+  const googleUser = syncAuth.currentUser;
+  const cleanBcnEmail = state.student.username.trim().toLowerCase();
+  if (
+    !googleUser ||
+    !googleUser.emailVerified ||
+    !state.student.loggedIn ||
+    !isUniversityEmail(cleanBcnEmail)
+  ) {
+    return false;
+  }
+  const linkedGmail = (googleUser.email || '').trim().toLowerCase();
+  if (
+    state.student.linkedGmail &&
+    state.student.linkedGmail.trim().toLowerCase() !== linkedGmail
+  ) {
+    return false;
+  }
+
+  const accountHash = await sha256Hex(`bhj_acct_${cleanBcnEmail}`);
+  const displayName = clampStr(
+    !isDefaultPlaceholderName(state.student.name) ? state.student.name : cleanBcnEmail.split('@')[0],
+    40
+  );
+  if (displayName.length < 3) return false;
+
+  const stateJson = serializeAppStateForCloudSync({
+    ...state,
+    student: {
+      ...state.student,
+      linkedGmail,
+      lastGmailSyncAt: Date.now(),
+    },
+  });
+
+  const stateRef = doc(syncDb, 'appSyncedStates', googleUser.uid);
+  try {
+    const existingSnap = await getDoc(stateRef);
+    if (existingSnap.exists()) {
+      if (String(existingSnap.data().accountHash || '') !== accountHash) {
+        return false;
+      }
+      await updateDoc(stateRef, {
+        displayName,
+        stateJson,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(stateRef, {
+        syncUid: googleUser.uid,
+        accountHash,
+        displayName,
+        stateJson,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function signInWithLinkedGmailInCloud(
+  preferredGmailHint?: string
+): Promise<{ state: AppState; gmail: string; displayName: string }> {
+  const cleanHint = (preferredGmailHint || '').trim().toLowerCase();
+  if (cleanHint) {
+    const preCheck = await checkLinkedGmailExistsInCloud(cleanHint);
+    if (!preCheck.exists) {
+      throw new Error('GMAIL_NOT_LINKED');
+    }
+  }
+
+  let googleUser = syncAuth.currentUser;
+  const matchesHint =
+    Boolean(cleanHint) &&
+    Boolean(googleUser?.email) &&
+    googleUser!.email!.trim().toLowerCase() === cleanHint &&
+    Boolean(googleUser?.emailVerified);
+
+  if (!googleUser || !googleUser.emailVerified || (cleanHint && !matchesHint)) {
+    const provider = new GoogleAuthProvider();
+    provider.addScope('email');
+    provider.addScope('profile');
+    provider.setCustomParameters({
+      prompt: 'select_account',
+      ...(cleanHint ? { login_hint: cleanHint } : {}),
+    });
+    const cred = await signInWithPopup(syncAuth, provider, browserPopupRedirectResolver);
+    googleUser = cred.user;
+  }
+
+  const gmail = (googleUser.email || '').trim().toLowerCase();
+  if (!gmail || !googleUser.emailVerified) {
+    await fbSignOut(syncAuth).catch(() => {});
+    throw new Error('GMAIL_NOT_VERIFIED');
+  }
+  if (cleanHint && gmail !== cleanHint) {
+    await fbSignOut(syncAuth).catch(() => {});
+    throw new Error('GMAIL_MISMATCH');
+  }
+
+  const gmailHash = await sha256Hex(`bhj_gmail_${gmail}`);
+  const linkSnap = await getDoc(doc(syncDb, 'appGmailLinks', gmailHash));
+  if (!linkSnap.exists()) {
+    await fbSignOut(syncAuth).catch(() => {});
+    throw new Error('GMAIL_NOT_LINKED');
+  }
+  const linkData = linkSnap.data();
+  const displayName = String(linkData.displayName || '').trim();
+  if (displayName.length < 3 || isDefaultPlaceholderName(displayName)) {
+    await fbSignOut(syncAuth).catch(() => {});
+    throw new Error('GMAIL_NOT_LINKED');
+  }
+
+  const stateSnap = await getDoc(doc(syncDb, 'appSyncedStates', googleUser.uid));
+  if (!stateSnap.exists()) {
+    await fbSignOut(syncAuth).catch(() => {});
+    throw new Error('SYNC_STATE_NOT_FOUND');
+  }
+
+  const stateData = stateSnap.data();
+  let parsedPartial: Partial<AppState> | null = null;
+  try {
+    parsedPartial = JSON.parse(String(stateData.stateJson || '{}')) as Partial<AppState>;
+  } catch {
+    parsedPartial = null;
+  }
+  const restored = mergeWithDefaultState(parsedPartial);
+  if (!restored.student.username || !isUniversityEmail(restored.student.username)) {
+    await fbSignOut(syncAuth).catch(() => {});
+    throw new Error('GMAIL_NOT_LINKED');
+  }
+
+  restored.student = {
+    ...restored.student,
+    loggedIn: true,
+    name: displayName || restored.student.name,
+    studentId: '',
+    year: '',
+    ward: '',
+    linkedGmail: gmail,
+    lastGmailSyncAt: Date.now(),
+  };
+
+  return {
+    state: restored,
+    gmail,
+    displayName: restored.student.name,
+  };
 }
 
 export async function recordAnonStatsEventToCloud(input: AnonStatsEventInput): Promise<void> {

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppState, ChartPeriod, UserTestFeedback, ViewName } from '../types/app';
 import {
   copyToClipboardSafe,
+  DEFAULT_STUDENT_NAME,
   formatThaiDateTime,
   get21DayStats,
   getLocalDateKey,
   getWeeklyQuestStats,
+  isDefaultPlaceholderName,
 } from '../utils/helpers';
 import {
   classifyStressTier,
@@ -421,6 +423,11 @@ export function ProgressView({
       exportedAt: new Date().toISOString(),
       app: 'Buddy Heal Jai & Mind Quest',
       student: {
+        displayName: !isDefaultPlaceholderName(state.student.name)
+          ? state.student.name
+          : state.student.username
+            ? state.student.username.split('@')[0]
+            : DEFAULT_STUDENT_NAME,
         username: state.student.username,
         authProvider: state.student.authProvider,
       },
@@ -490,6 +497,13 @@ export function ProgressView({
     state.stressPre && state.stressPost
       ? evaluatePrePostFollowUp(state.stressPre, state.stressPost)
       : null;
+  const displayHandle = state.student.loggedIn
+    ? !isDefaultPlaceholderName(state.student.name)
+      ? state.student.name
+      : state.student.username
+        ? state.student.username.split('@')[0]
+        : DEFAULT_STUDENT_NAME
+    : '';
 
   return (
     <section className="animate-view space-y-6 w-full min-w-0">
@@ -500,9 +514,16 @@ export function ProgressView({
             🏆
           </div>
           <div className="text-center sm:text-left min-w-0">
-            <span className="text-xs font-display font-semibold text-sky-700 bg-white/80 px-3 py-0.5 rounded-full">
-              MY WELLBEING PROGRESS &amp; PDPA
-            </span>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <span className="text-xs font-display font-semibold text-sky-700 bg-white/80 px-3 py-0.5 rounded-full">
+                MY WELLBEING PROGRESS &amp; PDPA
+              </span>
+              {state.student.loggedIn && (
+                <span className="text-xs font-display font-bold text-sky-900 bg-white/95 border border-sky-200 px-3 py-0.5 rounded-full">
+                  👤 {displayHandle}
+                </span>
+              )}
+            </div>
             <h2 className="text-xl sm:text-2xl font-bold text-ink mt-1">
               สุขภาพใจ Before &amp; After, ความปลอดภัย &amp; การทดสอบระบบ
             </h2>
