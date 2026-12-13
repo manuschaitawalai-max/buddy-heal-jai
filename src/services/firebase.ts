@@ -63,10 +63,7 @@ import {
 import { classifyStressTier, STRESS_TIER_META } from '../utils/stressSegmentation';
 
 const app = initializeApp(firebaseConfig);
-const resolvedDbId =
-  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-  'ai-studio-remixuntitled-c9d4fe92-d490-4287-ad21-d3f9fa13c191';
-export const db = getFirestore(app, resolvedDbId);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 // Explicitly avoid loading popup/redirect cross-origin iframe at startup so iPhone Safari & Chrome never block cookies for visitors
 export const auth = initializeAuth(app, {
   persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
@@ -1008,12 +1005,9 @@ export const WORKSPACE_SHEETS_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
 ] as const;
 
-const adminLoginGoogleProvider = new GoogleAuthProvider();
-adminLoginGoogleProvider.setCustomParameters({ prompt: 'select_account' });
-
 export async function signInAdminWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, adminLoginGoogleProvider, browserPopupRedirectResolver);
-  return result.user;
+  const res = await authorizeWorkspaceSheetsAccess();
+  return res.user;
 }
 
 export function getWorkspaceSheetsAccessToken(): string | null {

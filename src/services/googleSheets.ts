@@ -1399,13 +1399,12 @@ async function googleSheetsApiFetch<T>(
       ) {
         throw new Error('SHEETS_API_DISABLED');
       }
-      clearWorkspaceSheetsAccessToken();
       throw new Error(
-        `บัญชี Google นี้ไม่มีสิทธิ์เข้าถึงหรือแก้ไขไฟล์ Google Sheets (${errDetail || 'HTTP 403'})`
+        `NO_SHEET_PERMISSION:${errDetail || 'บัญชี Google นี้ไม่มีสิทธิ์แก้ไขไฟล์ Google Sheets นี้'}`
       );
     }
     if (res.status === 404) {
-      throw new Error('ไม่พบไฟล์ Google Sheets ที่อ้างอิง (อาจถูกลบหรือไม่มีสิทธิ์เข้าถึง)');
+      throw new Error('SHEET_NOT_FOUND:ไม่พบไฟล์ Google Sheets ที่อ้างอิง (อาจถูกลบหรืออยู่นอกสิทธิ์ Google Drive)');
     }
     throw new Error(errDetail || `Google Sheets API Error (HTTP ${res.status})`);
   }
@@ -1547,28 +1546,36 @@ export async function updateExistingAnalyticsSpreadsheet(
   spreadsheetUrl: string;
   title: string;
   updatedRows: number;
+  updatedCells: number;
 }> {
+  const cleanId = spreadsheetId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanId) {
+    throw new Error('SHEET_NOT_FOUND:รหัสไฟล์ Google Sheets ไม่ถูกต้อง');
+  }
+
   const meta = await googleSheetsApiFetch<{
     spreadsheetId: string;
     spreadsheetUrl?: string;
     properties?: { title?: string };
-    sheets?: { properties?: { sheetId?: number; title?: string } }[];
+    sheets?: { properties?: { sheetId?: number; title?: string; index?: number } }[];
   }>(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets(properties(sheetId,title))`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets(properties(sheetId,title,index))`,
     accessToken,
     { method: 'GET' }
   );
 
+  const existingSheets = meta.sheets || [];
   const existingTitles = new Set(
-    (meta.sheets || []).map((s) => s.properties?.title || '').filter(Boolean)
+    existingSheets.map((s) => s.properties?.title || '').filter(Boolean)
   );
   const missingTabs = SHEET_TABS_ORDER.filter((t) => !existingTitles.has(t));
 
+  let addedSheetIds: number[] = [];
   if (missingTabs.length > 0) {
     const addRes = await googleSheetsApiFetch<{
-      replies?: { addSheet?: { properties?: { sheetId?: number } } }[];
+      replies?: { addSheet?: { properties?: { sheetId?: number; title?: string } } }[];
     }>(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}:batchUpdate`,
       accessToken,
       {
         method: 'POST',
@@ -1585,23 +1592,43 @@ export async function updateExistingAnalyticsSpreadsheet(
       }
     );
 
-    const addedIds = (addRes.replies || [])
+    addedSheetIds = (addRes.replies || [])
       .map((r) => r.addSheet?.properties?.sheetId)
       .filter((id): id is number => typeof id === 'number');
-    if (addedIds.length > 0) {
-      await googleSheetsApiFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+  }
+
+  // If user linked a brand-new empty spreadsheet (sheets.new), remove empty default Sheet1/ชีต1 so Daily_Summary opens first
+  const defaultPlaceholderSheet = existingSheets.find((s) => {
+    const t = s.properties?.title || '';
+    return (t === 'Sheet1' || t === 'ชีต1') && typeof s.properties?.sheetId === 'number';
+  });
+  if (defaultPlaceholderSheet?.properties?.sheetId !== undefined && existingSheets.length + missingTabs.length > 1) {
+    const placeholderTitle = defaultPlaceholderSheet.properties.title || 'Sheet1';
+    try {
+      const checkRes = await googleSheetsApiFetch<{ values?: unknown[][] }>(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}/values/${encodeURIComponent(`${placeholderTitle}!A1:B2`)}`,
         accessToken,
-        {
-          method: 'POST',
-          body: JSON.stringify({ requests: buildHeaderStyleRequests(addedIds) }),
-        }
-      ).catch(() => {});
+        { method: 'GET' }
+      );
+      if (!checkRes.values || checkRes.values.length === 0) {
+        await googleSheetsApiFetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}:batchUpdate`,
+          accessToken,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              requests: [{ deleteSheet: { sheetId: defaultPlaceholderSheet.properties.sheetId } }],
+            }),
+          }
+        ).catch(() => {});
+      }
+    } catch {
+      // Keep default tab if unreadable
     }
   }
 
   await googleSheetsApiFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}/values:batchClear`,
     accessToken,
     {
       method: 'POST',
@@ -1613,8 +1640,12 @@ export async function updateExistingAnalyticsSpreadsheet(
 
   const built = buildFiveSheetValuesFromAnonEvents(events);
 
-  await googleSheetsApiFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+  const writeRes = await googleSheetsApiFetch<{
+    spreadsheetId?: string;
+    totalUpdatedRows?: number;
+    totalUpdatedCells?: number;
+  }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}/values:batchUpdate`,
     accessToken,
     {
       method: 'POST',
@@ -1629,27 +1660,41 @@ export async function updateExistingAnalyticsSpreadsheet(
           { range: 'Game_Stats!A1', values: built.gameRows },
         ],
       }),
-    }
+    },
+    25000
   );
 
-  const allSheetIds = (meta.sheets || [])
-    .map((s) => s.properties?.sheetId)
-    .filter((id): id is number => typeof id === 'number');
+  const updatedCells = Number(writeRes.totalUpdatedCells || 0);
+  if (updatedCells <= 0) {
+    throw new Error('Google Sheets ไม่ได้บันทึกข้อมูลใหม่ กรุณาตรวจสอบสิทธิ์การแก้ไขไฟล์แล้วลองอีกครั้ง');
+  }
+
+  const allSheetIds = Array.from(
+    new Set([
+      ...existingSheets
+        .filter((s) => SHEET_TABS_ORDER.includes((s.properties?.title || '') as SheetTabKey))
+        .map((s) => s.properties?.sheetId)
+        .filter((id): id is number => typeof id === 'number'),
+      ...addedSheetIds,
+    ])
+  );
   if (allSheetIds.length > 0) {
     await googleSheetsApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cleanId)}:batchUpdate`,
       accessToken,
       {
         method: 'POST',
-        body: JSON.stringify({ requests: buildAutoResizeRequests(allSheetIds) }),
+        body: JSON.stringify({
+          requests: [...buildHeaderStyleRequests(allSheetIds), ...buildAutoResizeRequests(allSheetIds)],
+        }),
       }
     ).catch(() => {});
   }
 
   return {
-    spreadsheetId,
+    spreadsheetId: cleanId,
     spreadsheetUrl:
-      meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${cleanId}/edit`,
     title: meta.properties?.title || 'Buddy Heal Jai Analytics',
     updatedRows:
       built.counts.visitorCount +
@@ -1658,5 +1703,6 @@ export async function updateExistingAnalyticsSpreadsheet(
       built.counts.gameRowCount +
       built.counts.summaryRowCount +
       built.counts.wellbeingRowCount,
+    updatedCells,
   };
 }
