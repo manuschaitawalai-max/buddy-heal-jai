@@ -1230,7 +1230,7 @@ export async function listRecentAnonStatsEvents(maxItems = 5000): Promise<AnonSt
       query(
         collection(db, 'anonStatsEvents'),
         where('eventType', 'in', ['visit', 'activity', 'game']),
-        limit(maxItems)
+        limit(500)
       )
     );
     return snap.docs
