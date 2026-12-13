@@ -406,6 +406,30 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
+    function isValidAppUsernameReservation(data, usernameHash) {
+      return data.keys().hasAll(['usernameHash', 'createdAt']) &&
+        data.keys().hasOnly(['usernameHash', 'createdAt']) &&
+        data.usernameHash == usernameHash &&
+        isValidBoundedString(data.usernameHash, 64, 64) &&
+        data.usernameHash.matches('^[a-f0-9]{64}$') &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAppAccountEntry(data, accountHash) {
+      return data.keys().hasAll(['accountHash', 'usernameHash', 'displayName', 'passwordVerifier', 'createdAt']) &&
+        data.keys().hasOnly(['accountHash', 'usernameHash', 'displayName', 'passwordVerifier', 'createdAt']) &&
+        data.accountHash == accountHash &&
+        isValidBoundedString(data.accountHash, 64, 64) &&
+        data.accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.usernameHash) &&
+        isValidBoundedString(data.usernameHash, 64, 64) &&
+        data.usernameHash.matches('^[a-f0-9]{64}$') &&
+        isValidBoundedString(data.displayName, 3, 40) &&
+        isValidBoundedString(data.passwordVerifier, 64, 64) &&
+        data.passwordVerifier.matches('^[a-f0-9]{64}$') &&
+        data.createdAt == request.time;
+    }
+
     // Connection validation probe path (denied cleanly, verifies server reachability)
     match /test/connection {
       allow get: if false;
@@ -460,6 +484,29 @@ service cloud.firestore {
       allow create: if isValidId(statId) && isValidAppUserStatSnapshot(incoming());
       allow update: if false;
       allow delete: if isValidId(statId) && isAdmin();
+    }
+
+    // Non-PII hashed Username reservations enforcing unique display names
+    match /appUsernames/{usernameHash} {
+      allow get: if isValidId(usernameHash) && usernameHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(usernameHash) &&
+        usernameHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppUsernameReservation(incoming(), usernameHash);
+      allow update: if false;
+      allow delete: if isValidId(usernameHash) && isAdmin();
+    }
+
+    // Non-PII registered @bcn.ac.th account verification records (requires registration + Username first)
+    match /appAccounts/{accountHash} {
+      allow get: if isValidId(accountHash) && accountHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isValidId(accountHash) &&
+        accountHash.matches('^[a-f0-9]{64}$') &&
+        isValidAppAccountEntry(incoming(), accountHash) &&
+        existsAfter(/databases/$(database)/documents/appUsernames/$(incoming().usernameHash));
+      allow update: if false;
+      allow delete: if isValidId(accountHash) && isAdmin();
     }
 
     // User Profiles & Subcollections (Owner write/read; Verified Admin read-only analytics access; Journals remain Owner-only)

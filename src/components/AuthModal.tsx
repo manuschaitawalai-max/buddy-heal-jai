@@ -378,6 +378,11 @@ export function AuthModal({
                   placeholder="เช่น student@bcn.ac.th"
                   className="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
                 />
+                {mode === 'login' && (
+                  <p className="text-[11px] text-ink-muted mt-1">
+                    ต้องเป็นอีเมล @bcn.ac.th ที่สมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) แล้วเท่านั้น หากยังไม่เคยสมัคร กรุณาเลือกแท็บ “✨ สมัครสมาชิกใหม่” ก่อนค่ะ
+                  </p>
+                )}
                 {mode === 'register' && (
                   <p className="text-[11px] text-ink-muted mt-1">
                     ใช้อีเมล @bcn.ac.th สำหรับเข้าสู่ระบบแอปพลิเคชันเท่านั้น (หากอีเมลนี้สมัครไปแล้วจะไม่สามารถสมัครซ้ำได้)
@@ -433,9 +438,26 @@ export function AuthModal({
           )}
 
           {errorMsg && (
-            <p className="text-xs font-display font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl p-2.5 leading-relaxed">
-              {errorMsg}
-            </p>
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 space-y-2">
+              <p className="text-xs font-display font-semibold text-rose-600 leading-relaxed">
+                {errorMsg}
+              </p>
+              {!student.loggedIn &&
+                mode === 'login' &&
+                (errorMsg.includes('สมัครสมาชิก') || errorMsg.includes('Username')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('register');
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                    }}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 font-display font-semibold text-xs transition"
+                  >
+                    ✨ ไปแท็บสมัครสมาชิกใหม่เพื่อตั้ง Username
+                  </button>
+                )}
+            </div>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

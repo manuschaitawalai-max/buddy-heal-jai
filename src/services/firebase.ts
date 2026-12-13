@@ -33,6 +33,7 @@ import {
   where,
   limit,
   serverTimestamp,
+  writeBatch,
   type DocumentData,
   type Firestore,
   type QueryDocumentSnapshot,
@@ -1334,9 +1335,13 @@ export async function syncAppUserStatsToCloud(
     ) || 'student';
 
   const latestStress = state.stressPost || state.stressPre;
-  const lastTier: '' | StressTier = latestStress?.tier || '';
+  const rawLastTier = String(latestStress?.tier || '').trim();
+  const lastTier: '' | StressTier =
+    rawLastTier === 'normal' || rawLastTier === 'moderate' || rawLastTier === 'high'
+      ? rawLastTier
+      : '';
   const deviceSummary = detectClientDeviceSummary();
-  const moodCount = state.moodHistory.length;
+  const moodCount = clampNum(state.moodHistory.length, 0, 10000);
   const latestMood = extra?.mood || state.moodHistory[0];
   const moodAvgScore =
     moodCount > 0
@@ -1355,6 +1360,13 @@ export async function syncAppUserStatsToCloud(
       : 0;
   const { completedCount, skippedCount } = get21DayStats(state.challenge21);
   const latestFb = extra?.feedback || state.testFeedbacks[0];
+  const normalizedCompletedGames = Array.from(
+    new Set(
+      (state.mindQuest.completedGames || [])
+        .map((n) => Math.trunc(Number(n)))
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 6)
+    )
+  ).slice(0, 6);
 
   try {
     await setDoc(doc(db, 'appUserStats', statId), {
@@ -1365,14 +1377,15 @@ export async function syncAppUserStatsToCloud(
       pdpaAccepted: Boolean(state.pdpaConsent?.accepted),
       pdpaAcceptedAt: clampNum(state.pdpaConsent?.acceptedAt || 0, 0, Number.MAX_SAFE_INTEGER),
       pdpaVersion: clampStr(state.pdpaConsent?.version || '1.0', 20),
-      userNeeds: (state.userNeeds || []).slice(0, 6).map((n) => clampStr(n, 40)).filter(Boolean),
+      userNeeds: (state.userNeeds || [])
+        .slice(0, 6)
+        .map((n) => clampStr(n, 40))
+        .filter(Boolean),
       lastStressTier: lastTier,
       points: clampNum(state.points, 0, 1000000),
       healingActivities: clampNum(state.healingActivities, 0, 100000),
-      mindQuestCompletedGames: (state.mindQuest.completedGames || [])
-        .slice(0, 6)
-        .map((n) => clampNum(n, 1, 6)),
-      mindQuestUnlockedStage: getUnlockedStage(state.mindQuest.completedGames || []),
+      mindQuestCompletedGames: normalizedCompletedGames,
+      mindQuestUnlockedStage: getUnlockedStage(normalizedCompletedGames),
       mindQuestPuthoCycles: clampNum(state.mindQuest.puthoCycles, 0, 10000),
       mindQuestScore: clampNum(state.mindQuest.score, 0, 1000000),
       challenge21CompletedCount: clampNum(completedCount, 0, 21),
@@ -1415,6 +1428,167 @@ export async function syncAppUserStatsToCloud(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+async function sha256Hex(raw: string): Promise<string> {
+  const bytes = new TextEncoder().encode(raw);
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Deterministic 64-char hex fallback if subtle crypto is unavailable
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < bytes.length; i++) {
+    h1 ^= bytes[i];
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= bytes[i] + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part = ((h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0'));
+  return (part + part + part + part).slice(0, 64);
+}
+
+export interface RegisteredAppAccountRecord {
+  accountHash: string;
+  usernameHash: string;
+  displayName: string;
+  passwordVerifier: string;
+}
+
+export type AppAccountLookupResult =
+  | { status: 'found'; record: RegisteredAppAccountRecord }
+  | { status: 'not_found' }
+  | { status: 'unavailable' };
+
+export async function checkRegisteredAppAccountInCloud(
+  email: string
+): Promise<AppAccountLookupResult> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail)) return { status: 'not_found' };
+  const accountHash = await sha256Hex(`bhj_acct_${cleanEmail}`);
+  const path = `appAccounts/${accountHash}`;
+  try {
+    const snap = await getDoc(doc(db, 'appAccounts', accountHash));
+    if (!snap.exists()) return { status: 'not_found' };
+    const d = snap.data();
+    return {
+      status: 'found',
+      record: {
+        accountHash: String(d.accountHash || accountHash),
+        usernameHash: String(d.usernameHash || ''),
+        displayName: String(d.displayName || ''),
+        passwordVerifier: String(d.passwordVerifier || ''),
+      },
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+    return { status: 'unavailable' };
+  }
+}
+
+export async function getRegisteredAppAccountInCloud(
+  email: string
+): Promise<RegisteredAppAccountRecord | null> {
+  const res = await checkRegisteredAppAccountInCloud(email);
+  return res.status === 'found' ? res.record : null;
+}
+
+export async function registerAppAccountInCloud(input: {
+  email: string;
+  username: string;
+  password: string;
+}): Promise<void> {
+  const cleanEmail = input.email.trim().toLowerCase();
+  const cleanUsername = input.username.trim();
+  if (!isUniversityEmail(cleanEmail)) {
+    throw new Error('INVALID_EMAIL_DOMAIN');
+  }
+  if (cleanUsername.length < 3 || cleanUsername.length > 40) {
+    throw new Error('INVALID_USERNAME_LENGTH');
+  }
+  if (!input.password || input.password.length < 6) {
+    throw new Error('INVALID_PASSWORD_LENGTH');
+  }
+
+  const [accountHash, usernameHash, passwordVerifier] = await Promise.all([
+    sha256Hex(`bhj_acct_${cleanEmail}`),
+    sha256Hex(`bhj_uname_${cleanUsername.toLowerCase()}`),
+    sha256Hex(`bhj_pwd_${cleanEmail}:${input.password}`),
+  ]);
+
+  const [existingAcct, existingUname] = await Promise.all([
+    getDoc(doc(db, 'appAccounts', accountHash)).catch((error) => {
+      if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+        handleFirestoreError(error, OperationType.GET, `appAccounts/${accountHash}`);
+      }
+      throw error;
+    }),
+    getDoc(doc(db, 'appUsernames', usernameHash)).catch((error) => {
+      if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+        handleFirestoreError(error, OperationType.GET, `appUsernames/${usernameHash}`);
+      }
+      throw error;
+    }),
+  ]);
+
+  if (existingAcct.exists()) {
+    throw new Error('EMAIL_ALREADY_REGISTERED');
+  }
+  if (existingUname.exists()) {
+    throw new Error('USERNAME_ALREADY_TAKEN');
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'appUsernames', usernameHash), {
+    usernameHash,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'appAccounts', accountHash), {
+    accountHash,
+    usernameHash,
+    displayName: cleanUsername,
+    passwordVerifier,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `appAccounts/${accountHash}`);
+  }
+}
+
+export async function verifyAppAccountLoginInCloud(
+  email: string,
+  password: string
+): Promise<
+  | { status: 'ok'; displayName: string }
+  | { status: 'not_found' }
+  | { status: 'wrong_password' }
+  | { status: 'unavailable' }
+> {
+  const cleanEmail = email.trim().toLowerCase();
+  const lookup = await checkRegisteredAppAccountInCloud(cleanEmail);
+  if (lookup.status === 'unavailable') {
+    return { status: 'unavailable' };
+  }
+  if (lookup.status === 'not_found') {
+    return { status: 'not_found' };
+  }
+  const rec = lookup.record;
+  if (!rec.displayName || rec.displayName.trim().length < 3 || isDefaultPlaceholderName(rec.displayName)) {
+    return { status: 'not_found' };
+  }
+  const verifier = await sha256Hex(`bhj_pwd_${cleanEmail}:${password}`);
+  if (rec.passwordVerifier !== verifier) {
+    return { status: 'wrong_password' };
+  }
+  return { status: 'ok', displayName: rec.displayName.trim() };
 }
 
 export async function recordAnonStatsEventToCloud(input: AnonStatsEventInput): Promise<void> {

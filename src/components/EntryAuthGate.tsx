@@ -128,7 +128,7 @@ export function EntryAuthGate({
                 ขั้นตอนก่อนเข้าสู่หน้าแรกของเว็บไซต์
               </p>
               <ol className="space-y-1.5 text-xs text-ink-muted leading-relaxed">
-                <li>1. เข้าสู่ระบบด้วยอีเมล @bcn.ac.th หรือเลือกเข้าใช้งานโดยไม่ล็อกอิน</li>
+                <li>1. สมัครสมาชิกตั้งชื่อผู้ใช้งาน (Username) และเข้าสู่ระบบด้วยอีเมล @bcn.ac.th หรือเลือกเข้าใช้งานโดยไม่ล็อกอิน</li>
                 <li>2. ทำแบบประเมิน Pre-test (T-PSS-10) ประจำวัน วันละ 1 ครั้ง</li>
                 <li>3. เข้าสู่หน้าแรก Buddy Heal Jai เพื่อรับกิจกรรมดูแลใจเฉพาะคุณ</li>
               </ol>
@@ -257,6 +257,11 @@ export function EntryAuthGate({
                   placeholder="เช่น student@bcn.ac.th"
                   className="w-full min-h-[44px] rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
                 />
+                {mode === 'login' && (
+                  <p className="text-[11px] text-ink-muted mt-1">
+                    ต้องเป็นอีเมล @bcn.ac.th ที่สมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) แล้วเท่านั้น หากยังไม่เคยสมัคร กรุณาเลือกแท็บ “สมัครสมาชิกใหม่” ก่อนค่ะ
+                  </p>
+                )}
                 {mode === 'register' && (
                   <p className="text-[11px] text-ink-muted mt-1">
                     บันทึกไว้เป็นบัญชีผู้ใช้งานแอปพลิเคชันเท่านั้น หากอีเมลนี้เคยสมัครไปแล้วจะไม่สามารถสมัครซ้ำได้ค่ะ
@@ -310,9 +315,25 @@ export function EntryAuthGate({
               )}
 
               {errorMsg && (
-                <p className="text-xs font-display font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl p-2.5 leading-relaxed">
-                  {errorMsg}
-                </p>
+                <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 space-y-2">
+                  <p className="text-xs font-display font-semibold text-rose-600 leading-relaxed">
+                    {errorMsg}
+                  </p>
+                  {mode === 'login' &&
+                    (errorMsg.includes('สมัครสมาชิก') || errorMsg.includes('Username')) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('register');
+                          setErrorMsg(null);
+                          setInfoMsg(null);
+                        }}
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 font-display font-semibold text-xs transition"
+                      >
+                        ✨ ไปแท็บสมัครสมาชิกใหม่เพื่อตั้ง Username
+                      </button>
+                    )}
+                </div>
               )}
 
               <button

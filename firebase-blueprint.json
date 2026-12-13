@@ -716,6 +716,53 @@
         "lastActiveAt",
         "createdAt"
       ]
+    },
+    "AppUsernameReservation": {
+      "title": "AppUsernameReservation",
+      "description": "Non-PII SHA-256 reservation ensuring unique application Usernames across registered @bcn.ac.th users.",
+      "type": "object",
+      "properties": {
+        "usernameHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["usernameHash", "createdAt"]
+    },
+    "AppAccountEntry": {
+      "title": "AppAccountEntry",
+      "description": "Non-PII registered @bcn.ac.th application account verification record requiring registration and Username setup before login.",
+      "type": "object",
+      "properties": {
+        "accountHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "usernameHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "passwordVerifier": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["accountHash", "usernameHash", "displayName", "passwordVerifier", "createdAt"]
     }
   },
   "firestore": {
@@ -770,6 +817,14 @@
     "/appUserStats/{statId}": {
       "schema": { "$ref": "#/entities/AppUserStatSnapshot" },
       "description": "Write-only statistics snapshots for @bcn.ac.th application users; readable and deletable strictly by verified admins."
+    },
+    "/appUsernames/{usernameHash}": {
+      "schema": { "$ref": "#/entities/AppUsernameReservation" },
+      "description": "Hashed reservation preventing duplicate Usernames across registered application users."
+    },
+    "/appAccounts/{accountHash}": {
+      "schema": { "$ref": "#/entities/AppAccountEntry" },
+      "description": "Non-PII registered @bcn.ac.th account verification record enforcing registration and Username setup prior to login."
     }
   }
 }

@@ -13,15 +13,18 @@ import {
   addStressLogToCloud,
   addTestFeedbackToCloud,
   auth,
+  checkRegisteredAppAccountInCloud,
   clearChallengeDaysInCloud,
   clearCloudUserData,
   confirmPasswordResetFirebase,
   deleteCloudAccountCompletely,
   deleteJournalFromCloud,
   ensureCloudUserProfile,
+  getRegisteredAppAccountInCloud,
   isAppEmailUser,
   loadUserCloudState,
   loginWithEmailFirebase,
+  registerAppAccountInCloud,
   registerWithEmailFirebase,
   reloadCurrentFirebaseUser,
   resendVerificationEmail,
@@ -33,6 +36,7 @@ import {
   syncAppUserStatsToCloud,
   syncMissingSubcollectionsToCloud,
   testFirestoreConnection,
+  verifyAppAccountLoginInCloud,
   verifyPasswordResetCodeFirebase,
   type AppUserStatEventKind,
 } from './services/firebase';
@@ -401,7 +405,38 @@ export default function App() {
       }
     });
 
-    void hydrateIndexedDBAccounts().then(({ accounts, session, mainState }) => {
+    const verifyCachedSessionRegistered = async (candidate: AppState) => {
+      if (!active || auth.currentUser || isAdminRouteRef.current) return;
+      if (!candidate.student.loggedIn || !isUniversityEmail(candidate.student.username)) return;
+      const lookup = await checkRegisteredAppAccountInCloud(candidate.student.username);
+      if (!active || auth.currentUser) return;
+      if (lookup.status === 'not_found') {
+        clearSessionMarker();
+        const resetStudentState: AppState = {
+          ...candidate,
+          student: {
+            loggedIn: false,
+            username: '',
+            name: DEFAULT_STUDENT_NAME,
+            studentId: '',
+            year: '',
+            ward: '',
+            uid: '',
+            authProvider: 'local',
+            emailVerified: false,
+          },
+        };
+        appStateRef.current = resetStudentState;
+        setAppState(resetStudentState);
+        persistLocalState(resetStudentState);
+      }
+    };
+
+    if (appStateRef.current.student.loggedIn && !auth.currentUser) {
+      void verifyCachedSessionRegistered(appStateRef.current);
+    }
+
+    void hydrateIndexedDBAccounts().then(async ({ accounts, session, mainState }) => {
       if (!active) return;
       if (auth.currentUser) return;
       const cur = appStateRef.current;
@@ -409,6 +444,17 @@ export default function App() {
         const acc = accounts[session.username.toLowerCase()];
         if (acc?.appState) {
           const restored = mergeRicherState(acc.appState, mainState);
+          if (isUniversityEmail(restored.student.username)) {
+            const lookup = await checkRegisteredAppAccountInCloud(restored.student.username);
+            if (!active) return;
+            if (lookup.status === 'not_found') {
+              clearSessionMarker();
+              return;
+            }
+            if (lookup.status === 'found' && lookup.record.displayName.trim().length >= 3) {
+              restored.student.name = lookup.record.displayName.trim();
+            }
+          }
           restored.student.loggedIn = true;
           appStateRef.current = restored;
           setAppState(restored);
@@ -1426,19 +1472,41 @@ export default function App() {
           if (isProviderDisabledError(err)) {
             const foundLocal = accounts[key];
             const pwdHash = await hashPasswordText(password);
+            const cloudAuth = await verifyAppAccountLoginInCloud(cleanEmail, password);
+
+            if (cloudAuth.status === 'not_found') {
+              return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาสมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) ก่อนเข้าสู่ระบบค่ะ';
+            }
+            if (cloudAuth.status === 'wrong_password') {
+              return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
+            }
+
             if (foundLocal) {
-              if (foundLocal.passwordHash && foundLocal.passwordHash !== pwdHash) {
-                return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
+              const savedLocalName = (foundLocal.appState?.student?.name || '').trim();
+              const hasValidLocalUsername =
+                savedLocalName.length >= 3 && !isDefaultPlaceholderName(savedLocalName);
+
+              if (cloudAuth.status === 'unavailable') {
+                if (foundLocal.passwordHash && foundLocal.passwordHash !== pwdHash) {
+                  return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
+                }
+                if (!hasValidLocalUsername) {
+                  return 'บัญชีนี้ยังไม่ได้ตั้งชื่อผู้ใช้งาน (Username) กรุณาเปลี่ยนไปแท็บ “สมัครสมาชิกใหม่” เพื่อสมัครและตั้ง Username ก่อนเข้าสู่ระบบค่ะ';
+                }
               }
+
+              const restoredName =
+                cloudAuth.status === 'ok'
+                  ? cloudAuth.displayName
+                  : savedLocalName;
+
               const restored: AppState = mergeRicherState(
                 foundLocal.appState,
                 appStateRef.current.student.loggedIn ? null : appStateRef.current
               );
               restored.student.loggedIn = true;
               restored.student.username = cleanEmail;
-              restored.student.name = !isDefaultPlaceholderName(restored.student.name)
-                ? restored.student.name
-                : handleName;
+              restored.student.name = restoredName;
               restored.student.studentId = '';
               restored.student.year = '';
               restored.student.ward = '';
@@ -1458,10 +1526,15 @@ export default function App() {
               return null;
             }
 
-            const baseSource = hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
-              ? { ...appStateRef.current }
-              : createDefaultState();
-            const nextState: AppState = {
+            if (cloudAuth.status === 'unavailable') {
+              return 'ไม่สามารถตรวจสอบบัญชีได้ในขณะนี้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้งค่ะ';
+            }
+
+            const baseSource =
+              hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
+                ? { ...appStateRef.current }
+                : createDefaultState();
+            const restoredFromCloud: AppState = {
               ...baseSource,
               pdpaConsent: {
                 accepted: true,
@@ -1471,7 +1544,7 @@ export default function App() {
               student: {
                 loggedIn: true,
                 username: cleanEmail,
-                name: handleName,
+                name: cloudAuth.displayName,
                 studentId: '',
                 year: '',
                 ward: '',
@@ -1481,9 +1554,9 @@ export default function App() {
               },
             };
             await completeDatabaseTrackedEntry(
-              nextState,
+              restoredFromCloud,
               pwdHash,
-              `เข้าสู่ระบบสำเร็จ! ยินดีต้อนรับ ${handleName}`
+              `ยินดีต้อนรับกลับมาค่ะ ${cloudAuth.displayName}`
             );
             return null;
           }
@@ -1493,52 +1566,62 @@ export default function App() {
               ? String((err as { code?: unknown }).code || '')
               : '';
           if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
-            const foundLocal = accounts[key];
-            if (foundLocal && foundLocal.appState?.student?.authProvider !== 'email') {
+            const cloudAuth = await verifyAppAccountLoginInCloud(cleanEmail, password);
+            if (cloudAuth.status === 'not_found') {
+              return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาสมัครสมาชิกและตั้งชื่อผู้ใช้งาน (Username) ก่อนเข้าสู่ระบบค่ะ';
+            }
+            if (cloudAuth.status === 'wrong_password') {
+              return 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
+            }
+            if (cloudAuth.status === 'ok') {
+              const foundLocal = accounts[key];
+              const savedLocalName = cloudAuth.displayName;
               const pwdHash = await hashPasswordText(password);
-              if (!foundLocal.passwordHash || foundLocal.passwordHash === pwdHash) {
-                const migratedSeed: AppState = mergeRicherState(
-                  foundLocal.appState,
-                  appStateRef.current.student.loggedIn ? null : appStateRef.current
+              const migratedSeed: AppState = foundLocal
+                ? mergeRicherState(
+                    foundLocal.appState,
+                    appStateRef.current.student.loggedIn ? null : appStateRef.current
+                  )
+                : hasMeaningfulProgress(appStateRef.current) && !appStateRef.current.student.loggedIn
+                  ? { ...appStateRef.current }
+                  : createDefaultState();
+              migratedSeed.student.loggedIn = true;
+              migratedSeed.student.username = cleanEmail;
+              migratedSeed.student.name = savedLocalName;
+              migratedSeed.student.studentId = '';
+              migratedSeed.student.year = '';
+              migratedSeed.student.ward = '';
+              migratedSeed.student.authProvider = 'email';
+              if (pdpaAccepted && !migratedSeed.pdpaConsent.accepted) {
+                migratedSeed.pdpaConsent = {
+                  accepted: true,
+                  acceptedAt: Date.now(),
+                  version: '1.0',
+                };
+              }
+              pendingProfileSeedRef.current = { email: key, state: migratedSeed };
+              try {
+                const { user: migratedUser } = await registerWithEmailFirebase(
+                  cleanEmail,
+                  password,
+                  savedLocalName
                 );
-                migratedSeed.student.loggedIn = true;
-                migratedSeed.student.username = cleanEmail;
-                migratedSeed.student.name = handleName;
-                migratedSeed.student.studentId = '';
-                migratedSeed.student.year = '';
-                migratedSeed.student.ward = '';
-                migratedSeed.student.authProvider = 'email';
-                if (pdpaAccepted && !migratedSeed.pdpaConsent.accepted) {
-                  migratedSeed.pdpaConsent = {
-                    accepted: true,
-                    acceptedAt: Date.now(),
-                    version: '1.0',
-                  };
-                }
-                pendingProfileSeedRef.current = { email: key, state: migratedSeed };
-                try {
-                  const { user: migratedUser } = await registerWithEmailFirebase(
-                    cleanEmail,
-                    password,
-                    handleName
+                await syncWithFirebaseUser(migratedUser);
+                setAuthModalOpen(false);
+                showToast('☁️', 'อัปเกรดบัญชีและซิงค์ข้อมูลขึ้นคลาวด์แล้ว ใช้ได้ทุกเครื่องค่ะ!');
+                return null;
+              } catch (migErr) {
+                pendingProfileSeedRef.current = null;
+                if (isProviderDisabledError(migErr)) {
+                  migratedSeed.student.authProvider = 'local';
+                  await completeDatabaseTrackedEntry(
+                    migratedSeed,
+                    pwdHash,
+                    `ยินดีต้อนรับกลับมาค่ะ ${savedLocalName}`
                   );
-                  await syncWithFirebaseUser(migratedUser);
-                  setAuthModalOpen(false);
-                  showToast('☁️', 'อัปเกรดบัญชีและซิงค์ข้อมูลขึ้นคลาวด์แล้ว ใช้ได้ทุกเครื่องค่ะ!');
                   return null;
-                } catch (migErr) {
-                  pendingProfileSeedRef.current = null;
-                  if (isProviderDisabledError(migErr)) {
-                    migratedSeed.student.authProvider = 'local';
-                    await completeDatabaseTrackedEntry(
-                      migratedSeed,
-                      pwdHash,
-                      `ยินดีต้อนรับกลับมาค่ะ ${handleName}`
-                    );
-                    return null;
-                  }
-                  return mapFirebaseAuthError(migErr);
                 }
+                return mapFirebaseAuthError(migErr);
               }
             }
           }
@@ -1547,7 +1630,7 @@ export default function App() {
       }
 
       if (mode === 'register') {
-        if (!cleanUsername || cleanUsername.length < 3) {
+        if (!cleanUsername || cleanUsername.length < 3 || isDefaultPlaceholderName(cleanUsername)) {
           return 'กรุณากรอกชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษรค่ะ';
         }
         if (cleanUsername.length > 40) {
@@ -1558,17 +1641,6 @@ export default function App() {
         }
         if (!pdpaAccepted) {
           return 'กรุณาติ๊กยืนยันรับทราบเจตจำนงจริยธรรมการวิจัยและการเก็บข้อมูลเป็นความลับก่อนสมัครสมาชิกค่ะ';
-        }
-        if (accounts[key]) {
-          return 'อีเมลนี้ถูกใช้สมัครไปแล้ว ไม่สามารถสมัครซ้ำได้ กรุณาเข้าสู่ระบบแทนค่ะ';
-        }
-        const duplicateUsername = Object.values(accounts).some(
-          (acc) =>
-            acc.appState?.student?.name?.trim().toLowerCase() ===
-            cleanUsername.toLowerCase()
-        );
-        if (duplicateUsername) {
-          return 'ชื่อผู้ใช้งาน (Username) นี้ถูกใช้ไปแล้ว ไม่สามารถสมัครซ้ำได้ กรุณาตั้งชื่อผู้ใช้งานใหม่ค่ะ';
         }
 
         const freshOrCurrent = hasMeaningfulProgress(appStateRef.current)
@@ -1597,11 +1669,30 @@ export default function App() {
         pendingProfileSeedRef.current = { email: key, state: nextState };
 
         try {
+          await registerAppAccountInCloud({
+            email: cleanEmail,
+            username: cleanUsername,
+            password,
+          });
+        } catch (cloudRegErr) {
+          pendingProfileSeedRef.current = null;
+          const msg = cloudRegErr instanceof Error ? cloudRegErr.message : '';
+          if (msg === 'EMAIL_ALREADY_REGISTERED') {
+            return 'อีเมลนี้ถูกใช้สมัครไปแล้ว ไม่สามารถสมัครซ้ำได้ กรุณาเปลี่ยนไปแท็บ “เข้าสู่ระบบ” ค่ะ';
+          }
+          if (msg === 'USERNAME_ALREADY_TAKEN') {
+            return 'ชื่อผู้ใช้งาน (Username) นี้ถูกใช้ไปแล้ว ไม่สามารถสมัครซ้ำได้ กรุณาตั้งชื่อผู้ใช้งานใหม่ค่ะ';
+          }
+          return 'ไม่สามารถบันทึกการสมัครสมาชิกได้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้งค่ะ';
+        }
+
+        try {
           const { user: fbUser } = await registerWithEmailFirebase(
             cleanEmail,
             password,
             handleName
           );
+
           nextState.student.uid = fbUser.uid;
           nextState.student.username = fbUser.email || cleanEmail;
           nextState.student.emailVerified = Boolean(fbUser.emailVerified);
@@ -1694,10 +1785,11 @@ export default function App() {
         if (isProviderDisabledError(err)) {
           const localAccounts = loadLocalAccounts();
           const foundLocal = localAccounts[cleanEmail];
-          if (foundLocal) {
-            return 'บัญชี @bcn.ac.th นี้บันทึกไว้ในเครื่องนี้แล้ว กรุณากรอกรหัสผ่านเดิมเพื่อเข้าสู่ระบบค่ะ';
+          const cloudAcct = await getRegisteredAppAccountInCloud(cleanEmail);
+          if (foundLocal || cloudAcct) {
+            return 'บัญชี @bcn.ac.th นี้สมัครสมาชิกแล้ว กรุณากรอกรหัสผ่านที่ตั้งไว้เพื่อเข้าสู่ระบบค่ะ';
           }
-          return 'ยังไม่พบบัญชีอีเมล @bcn.ac.th นี้ในเครื่อง สามารถเลือกแท็บ “สมัครสมาชิกใหม่” หรือกรอกอีเมลกับรหัสผ่านใหม่ที่แท็บ “เข้าสู่ระบบ” ได้ทันทีค่ะ';
+          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาเปลี่ยนไปแท็บ “สมัครสมาชิกใหม่” เพื่อสมัครและตั้งชื่อผู้ใช้งาน (Username) ก่อนค่ะ';
         }
         const code =
           typeof err === 'object' && err !== null && 'code' in err
@@ -1706,10 +1798,11 @@ export default function App() {
         if (code === 'auth/user-not-found') {
           const localAccounts = loadLocalAccounts();
           const foundLocal = localAccounts[cleanEmail];
-          if (foundLocal && foundLocal.appState?.student?.authProvider !== 'email') {
-            return 'บัญชีนี้บันทึกไว้ในเครื่องแล้ว กรุณาไปที่แท็บ “เข้าสู่ระบบ” เพื่อเข้าใช้งานค่ะ';
+          const cloudAcct = await getRegisteredAppAccountInCloud(cleanEmail);
+          if ((foundLocal && foundLocal.appState?.student?.authProvider !== 'email') || cloudAcct) {
+            return 'บัญชีนี้บันทึกไว้ในระบบแล้ว กรุณาไปที่แท็บ “เข้าสู่ระบบ” เพื่อเข้าใช้งานค่ะ';
           }
-          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาตรวจสอบตัวสะกดหรือเลือกแท็บ “สมัครสมาชิกใหม่” ค่ะ';
+          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบ กรุณาเปลี่ยนไปแท็บ “สมัครสมาชิกใหม่” เพื่อสมัครและตั้งชื่อผู้ใช้งาน (Username) ก่อนค่ะ';
         }
         return mapFirebaseAuthError(err);
       }
