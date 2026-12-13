@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { EntryAuthGate } from './components/EntryAuthGate';
 import { HeaderNav } from './components/HeaderNav';
@@ -27,6 +27,7 @@ import {
   saveAssessmentToCloud,
   saveChallengeDayToCloud,
   sendPasswordResetFirebase,
+  signInStudentWithGoogle,
   signOutFirebase,
   subscribeAuth,
   syncMissingSubcollectionsToCloud,
@@ -84,7 +85,6 @@ import {
   normalizeWeeklyQuestWeeks,
 } from './utils/helpers';
 import { classifyStressTier, STRESS_TIER_META } from './utils/stressSegmentation';
-import { AdminSheetsView } from './views/AdminSheetsView';
 import { AssessmentView } from './views/AssessmentView';
 import { GamesView } from './views/GamesView';
 import { HealingView } from './views/HealingView';
@@ -92,30 +92,19 @@ import { HomeView } from './views/HomeView';
 import { MindQuestView } from './views/MindQuestView';
 import { MoodView } from './views/MoodView';
 import { ProgressView } from './views/ProgressView';
+import { AdminSheetsView } from './views/AdminSheetsView';
 
 const GUEST_ENTRY_SESSION_KEY = 'bhj_guest_entry_date_v1';
-const ENTRY_MODE_LOGGED_KEY = 'bhj_entry_mode_logged_v1';
 
-const VIEW_PAGE_LABELS: Record<ViewName, string> = {
-  home: 'หน้าแรก (Home)',
-  mood: 'เช็กอินอารมณ์ (Mood Check-in)',
-  mindquest: 'Mind Quest & 21 วัน',
-  games: 'เกมผ่อนคลาย (Relaxing Games)',
-  healing: 'มุมฮีลใจ (Healing Corner)',
-  assessment: 'แบบประเมินความเครียด & วิจัย',
-  progress: 'ความก้าวหน้า (Progress)',
-};
-
-function trackEntryModeOnce(modeLabel: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const key = `${ENTRY_MODE_LOGGED_KEY}:${modeLabel}`;
-    if (window.sessionStorage.getItem(key) === '1') return;
-    window.sessionStorage.setItem(key, '1');
-  } catch {
-    // Ignore storage restrictions
-  }
-  void trackActivityEvent('entry_mode', modeLabel);
+function isAdminPathRequested(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  if (/^\/(admin|admin-portal|admin-sheets)\/?$/i.test(path)) return true;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('page') === 'admin' || params.get('admin') === '1') return true;
+  const hash = window.location.hash.toLowerCase();
+  if (hash === '#/admin' || hash === '#admin') return true;
+  return false;
 }
 
 function readGuestEntryDate(): string {
@@ -126,27 +115,6 @@ function readGuestEntryDate(): string {
     return '';
   }
 }
-
-function isAdminBackofficeUrl(): boolean {
-  if (typeof window === 'undefined') return false;
-  const pathname = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-  const params = new URLSearchParams(window.location.search);
-  const hash = window.location.hash.toLowerCase();
-  return (
-    pathname === '/admin' ||
-    pathname === '/admin-portal' ||
-    pathname === '/admin-sheets' ||
-    pathname.endsWith('/admin.html') ||
-    params.get('page') === 'admin' ||
-    params.get('page') === 'admin-portal' ||
-    params.get('admin') === '1' ||
-    hash === '#/admin' ||
-    hash === '#admin' ||
-    hash === '#/admin-portal' ||
-    hash === '#/admin-sheets'
-  );
-}
-
 
 function applyAuto21DayProgress(
   prev: AppState,
@@ -226,7 +194,7 @@ function applyAuto21DayProgress(
 }
 
 export default function App() {
-  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isAdminBackofficeUrl());
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isAdminPathRequested());
   const [appState, setAppState] = useState<AppState>(() => loadLocalStateImmediate());
   const [currentDayKey, setCurrentDayKey] = useState<string>(() => getLocalDateKey());
   const [currentView, setCurrentView] = useState<ViewName>('home');
@@ -249,10 +217,11 @@ export default function App() {
 
   const appStateRef = useRef<AppState>(appState);
   appStateRef.current = appState;
+  const isAdminRouteRef = useRef<boolean>(isAdminRoute);
+  isAdminRouteRef.current = isAdminRoute;
   const toastTimerRef = useRef<number | null>(null);
   const syncLockRef = useRef<Promise<void>>(Promise.resolve());
   const pendingProfileSeedRef = useRef<{ email: string; state: AppState } | null>(null);
-  const initialPageTrackedRef = useRef(false);
 
   const showToast = useCallback((emoji: string, text: string) => {
     setToastState({ visible: true, emoji, text });
@@ -359,11 +328,6 @@ export default function App() {
         appStateRef.current = merged;
         setAppState(merged);
         persistLocalState(merged);
-        trackEntryModeOnce(
-          provider === 'google'
-            ? 'บัญชี Google (@gmail / Google Sign-In)'
-            : 'บัญชีนักศึกษา (@bcn.ac.th)'
-        );
         if (hasCompletedTodayPreTest(merged)) {
           setCurrentView('home');
         }
@@ -391,7 +355,6 @@ export default function App() {
     return nextTask;
   }, []);
 
-  // Test Firestore reachability & hydrate IndexedDB backups on mount
   useEffect(() => {
     let active = true;
 
@@ -427,29 +390,34 @@ export default function App() {
     });
 
     const unsub = subscribeAuth((fbUser) => {
-      if (!active || !fbUser) return;
+      if (!active || !fbUser || isAdminRouteRef.current) return;
       void syncWithFirebaseUser(fbUser);
     });
 
+    const handleRouteChange = () => {
+      setIsAdminRoute(isAdminPathRequested());
+    };
     const handleOnline = () => {
-      if (auth.currentUser) {
+      if (auth.currentUser && !isAdminRouteRef.current) {
         void syncWithFirebaseUser(auth.currentUser);
       }
     };
     window.addEventListener('online', handleOnline);
+    window.addEventListener('popstate', handleRouteChange);
+    window.addEventListener('hashchange', handleRouteChange);
+
+    if (!isAdminRouteRef.current) {
+      trackPageVisit('landing');
+    }
 
     return () => {
       active = false;
       unsub();
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('popstate', handleRouteChange);
+      window.removeEventListener('hashchange', handleRouteChange);
     };
   }, [syncWithFirebaseUser]);
-
-  useEffect(() => {
-    if (!isAdminRoute) {
-      void trackPageVisit('/');
-    }
-  }, [isAdminRoute]);
 
   const navigate = useCallback(
     (view: ViewName) => {
@@ -467,8 +435,8 @@ export default function App() {
         return;
       }
       setCurrentView(view);
+      trackPageVisit(view);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      void trackActivityEvent('page_view', VIEW_PAGE_LABELS[view] || view);
     },
     [showToast]
   );
@@ -488,7 +456,6 @@ export default function App() {
         ? prev.pdpaConsent
         : { accepted: true, acceptedAt: Date.now(), version: '1.0' },
     }));
-    trackEntryModeOnce('ผู้ใช้งานทั่วไป (ไม่ล็อกอิน)');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (!hasCompletedTodayPreTest(appStateRef.current)) {
       showToast('🩺', 'เข้าสู่ขั้นตอนที่ 2: กรุณาทำแบบประเมิน Pre-test ประจำวันก่อนเข้าเว็บค่ะ');
@@ -515,7 +482,6 @@ export default function App() {
       }));
       if (reason) showToast('💖', `+${amount} คะแนนพลังใจ: ${reason}`);
       void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
-      void trackActivityEvent('buddy_interaction', reason || 'แตะส่งพลังใจให้น้องบัดดี้');
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -537,16 +503,13 @@ export default function App() {
 
       soundEngine.playChime(next.soundEnabled);
       showToast('💖', `+15 คะแนนพลังใจ: บันทึกอารมณ์ "${entry.label}"`);
+      trackActivityEvent('mood', `${entry.label} (${entry.score}/5)`);
 
       void syncCloudSafe(async (uid) => {
         await ensureCloudUserProfile(uid, next);
         await addMoodToCloud(uid, entry);
         if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
       });
-      void trackActivityEvent('mood_checkin', `เช็กอินอารมณ์: ${entry.label}`);
-      if (dayInfoToSync) {
-        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
-      }
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -570,7 +533,6 @@ export default function App() {
           timestamp: Date.now(),
         });
       });
-      void trackActivityEvent('research_assessment', 'ทำแบบประเมินตามเกณฑ์งานวิจัย');
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -583,8 +545,6 @@ export default function App() {
       extra?: { proudText?: string; selfCare?: string }
     ) => {
       let dayInfoToSync: ChallengeDayInfo | null = null;
-      let justUnlocked = false;
-      let weeklyProgressed = false;
       let firstTime = false;
 
       const next = commitLocalState((prev) => {
@@ -594,13 +554,10 @@ export default function App() {
           ? prev.mindQuest.completedGames
           : [...prev.mindQuest.completedGames, gameNum].sort((a, b) => a - b);
 
-        const prevWeeksLen = normalizeWeeklyQuestWeeks(prev.challenge21.weeklyQuestWeeks).length;
         const auto = applyAuto21DayProgress(prev, reason || `Mind Quest เกมที่ ${gameNum}`, {
           markWeeklyQuest: true,
         });
         dayInfoToSync = auto.recordedDayInfo;
-        justUnlocked = auto.justUnlockedCert;
-        weeklyProgressed = auto.nextChallenge21.weeklyQuestWeeks.length > prevWeeksLen;
 
         return {
           ...prev,
@@ -623,21 +580,12 @@ export default function App() {
       } else {
         showToast('🏅', `ทบทวน${reason}สำเร็จแล้ว!`);
       }
+      trackGameEvent(`mq_${gameNum}`, reason || `Mind Quest เกมที่ ${gameNum}`, 'Mind Quest');
 
       void syncCloudSafe(async (uid) => {
         await ensureCloudUserProfile(uid, next);
         if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
       });
-      void trackGameEvent(`mindquest_${gameNum}`, `Mind Quest เกมที่ ${gameNum}`, 'Mind Quest');
-      if (weeklyProgressed) {
-        void trackActivityEvent('weekly_quest', 'ผ่านภารกิจ Mind Quest รายสัปดาห์');
-      }
-      if (dayInfoToSync) {
-        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
-      }
-      if (justUnlocked) {
-        void trackActivityEvent('challenge_21_complete', 'สำเร็จภารกิจครบ 21 วัน');
-      }
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -659,7 +607,6 @@ export default function App() {
       });
       if (manual) {
         showToast('🪷', 'บันทึกการหายใจ พุท-โธ +1 รอบ (+5 คะแนน)');
-        void trackActivityEvent('breathing_cycle', 'ฝึกหายใจ พุท-โธ 1 รอบ');
       }
       if (reachedFive) {
         handleCompleteMqGame(2, 20, 'ฝึกหายใจพุท-โธครบ 5 รอบ');
@@ -788,12 +735,6 @@ export default function App() {
         await ensureCloudUserProfile(uid, next);
         await saveChallengeDayToCloud(uid, dayInfo);
       });
-      if (newlyCompleted) {
-        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วัน (ด้วยตนเอง)');
-        if (is21DayCycleComplete(next.challenge21)) {
-          void trackActivityEvent('challenge_21_complete', 'สำเร็จภารกิจครบ 21 วัน');
-        }
-      }
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -844,7 +785,6 @@ export default function App() {
         await ensureCloudUserProfile(uid, next);
         await saveChallengeDayToCloud(uid, dayInfo);
       });
-      void trackActivityEvent('challenge_21_skip', `ข้ามภารกิจ 21 วัน (วันที่ ${targetDay})`);
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -902,22 +842,12 @@ export default function App() {
         if (reason) {
           showToast('💖', `+${points} คะแนนพลังใจ: ${reason}`);
         }
+        trackGameEvent('relax_game', activityLabel || reason || 'เกมคลายเครียด', 'Stress Relief Games');
 
         void syncCloudSafe(async (uid) => {
           await ensureCloudUserProfile(uid, next);
           if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
         });
-      }
-      const gameKey = activityLabel.includes('ฟองสบู่')
-        ? 'relax_bubble'
-        : activityLabel.includes('จับคู่')
-          ? 'relax_memory'
-          : activityLabel.includes('หัวใจ')
-            ? 'relax_catch'
-            : 'relax_quiz';
-      void trackGameEvent(gameKey, activityLabel || 'เกมผ่อนคลาย', 'Relaxing Game');
-      if (dayInfoToSync) {
-        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
       }
     },
     [commitLocalState, showToast, syncCloudSafe]
@@ -941,15 +871,12 @@ export default function App() {
       if (points > 0 && reason) {
         showToast('💖', `+${points} คะแนนพลังใจ: ${reason}`);
       }
+      trackActivityEvent('healing', activityLabel || 'กิจกรรมฮีลใจ');
 
       void syncCloudSafe(async (uid) => {
         await ensureCloudUserProfile(uid, next);
         if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
       });
-      void trackActivityEvent('healing_activity', activityLabel || 'กิจกรรมมุมฮีลใจ');
-      if (dayInfoToSync) {
-        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
-      }
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -964,7 +891,6 @@ export default function App() {
         await ensureCloudUserProfile(uid, next);
         await addAffirmationToCloud(uid, item);
       });
-      void trackActivityEvent('affirmation', 'บันทึกการ์ดให้กำลังใจ');
     },
     [commitLocalState, syncCloudSafe]
   );
@@ -986,13 +912,13 @@ export default function App() {
 
       soundEngine.playChime(next.soundEnabled);
       showToast('📔', 'บันทึกไดอารี่ใจของคุณแล้ว (+10 คะแนน)');
+      trackActivityEvent('healing', 'บันทึกไดอารี่ใจ');
 
       void syncCloudSafe(async (uid) => {
         await ensureCloudUserProfile(uid, next);
         await addJournalToCloud(uid, entry);
         if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
       });
-      void trackActivityEvent('journal', 'บันทึกไดอารี่ใจ');
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1070,6 +996,10 @@ export default function App() {
         tier === 'high' ? '🆘' : '📊',
         `บันทึก ${phase === 'pre' ? 'Pre-test' : 'Post-test'} แล้ว (${tierMeta.thaiLabel}) +15 คะแนน`
       );
+      trackActivityEvent(
+        'assessment',
+        `${phase === 'pre' ? 'Pre-test' : 'Post-test'} T-PSS-10 (${score}/40)`
+      );
 
       void syncCloudSafe(async (uid) => {
         await ensureCloudUserProfile(uid, next);
@@ -1086,13 +1016,6 @@ export default function App() {
         await addStressLogToCloud(uid, record);
         if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
       });
-      // Log anonymous completion count + non-PII stress tier bucket (never raw answers or user identity)
-      void trackActivityEvent(
-        phase === 'pre' ? 'pre_test' : 'post_test',
-        phase === 'pre'
-          ? `Pre-test (${tierMeta.thaiLabel})`
-          : `Post-test (${tierMeta.thaiLabel})`
-      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1109,7 +1032,6 @@ export default function App() {
         await ensureCloudUserProfile(uid, next);
         await addTestFeedbackToCloud(uid, fb);
       });
-      void trackActivityEvent('uat_feedback', 'ส่งแบบประเมินการทดลองใช้งานจริง (UAT)');
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1158,10 +1080,6 @@ export default function App() {
         await ensureCloudUserProfile(uid, next);
         await addReferralToCloud(uid, req);
       });
-      void trackActivityEvent(
-        'referral',
-        `ส่งต่อ/ขอรับคำปรึกษา: ${req.channel || 'ผู้เชี่ยวชาญ'}`
-      );
     },
     [commitLocalState, syncCloudSafe]
   );
@@ -1205,10 +1123,6 @@ export default function App() {
         });
         if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
       });
-      void trackActivityEvent(
-        'research_assessment',
-        record.phase === 'pre' ? 'แบบประเมินที่ 2 (Pre-test)' : 'แบบประเมินที่ 2 (Post-test)'
-      );
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1241,7 +1155,6 @@ export default function App() {
         });
         if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
       });
-      void trackActivityEvent('research_assessment', 'แบบประเมินที่ 3 (Post-test)');
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1272,7 +1185,6 @@ export default function App() {
           : 'อัปเดตวิธีผ่อนคลายที่ชอบมากที่สุดเรียบร้อยแล้ว'
       );
       void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
-      void trackActivityEvent('preferred_method', `วิธีที่ชอบ: ${method}`);
     },
     [commitLocalState, showToast, syncCloudSafe]
   );
@@ -1370,6 +1282,10 @@ export default function App() {
         return 'มีการลองมากเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้งค่ะ';
       case 'auth/network-request-failed':
         return 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่ค่ะ';
+      case 'auth/popup-closed-by-user':
+        return 'ยกเลิกการเข้าสู่ระบบด้วย Google แล้วค่ะ';
+      case 'auth/popup-blocked':
+        return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปแล้วลองอีกครั้งค่ะ';
       default:
         return 'ไม่สามารถดำเนินการเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้งค่ะ';
     }
@@ -1614,6 +1530,41 @@ export default function App() {
     [showToast, syncWithFirebaseUser]
   );
 
+  const handleGoogleSignIn = useCallback(
+    async (pdpaAccepted: boolean): Promise<string | null> => {
+      if (!pdpaAccepted) {
+        return 'กรุณาติ๊กยืนยันรับทราบเจตจำนงจริยธรรมการวิจัยและการเก็บข้อมูลเป็นความลับก่อนเข้าใช้งานค่ะ';
+      }
+      try {
+        const fbUser = await signInStudentWithGoogle();
+        const emailKey = (fbUser.email || '').trim().toLowerCase();
+        const seedSource = hasMeaningfulProgress(appStateRef.current)
+          ? { ...appStateRef.current }
+          : createDefaultState();
+        seedSource.pdpaConsent = {
+          accepted: true,
+          acceptedAt: seedSource.pdpaConsent.acceptedAt || Date.now(),
+          version: '1.0',
+        };
+        if (emailKey) {
+          pendingProfileSeedRef.current = { email: emailKey, state: seedSource };
+        }
+        await syncWithFirebaseUser(fbUser);
+        trackActivityEvent('auth', 'Google Sign-In');
+        setAuthModalOpen(false);
+        showToast(
+          '☁️',
+          `เข้าสู่ระบบด้วย Gmail สำเร็จ ยินดีต้อนรับ ${appStateRef.current.student.name}`
+        );
+        return null;
+      } catch (err) {
+        pendingProfileSeedRef.current = null;
+        return mapFirebaseAuthError(err);
+      }
+    },
+    [showToast, syncWithFirebaseUser]
+  );
+
   const handleResendVerification = useCallback(async (): Promise<string | null> => {
     try {
       await resendVerificationEmail();
@@ -1788,46 +1739,6 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    const syncAdminRoute = () => {
-      setIsAdminRoute(isAdminBackofficeUrl());
-    };
-    window.addEventListener('popstate', syncAdminRoute);
-    window.addEventListener('hashchange', syncAdminRoute);
-    return () => {
-      window.removeEventListener('popstate', syncAdminRoute);
-      window.removeEventListener('hashchange', syncAdminRoute);
-    };
-  }, []);
-
-  const handleExitAdmin = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('page');
-      url.searchParams.delete('admin');
-      const lowerPath = url.pathname.toLowerCase();
-      if (
-        lowerPath === '/admin' ||
-        lowerPath === '/admin/' ||
-        lowerPath === '/admin-portal' ||
-        lowerPath === '/admin-portal/' ||
-        lowerPath === '/admin-sheets' ||
-        lowerPath === '/admin-sheets/'
-      ) {
-        url.pathname = '/';
-      }
-      if (
-        url.hash.toLowerCase().startsWith('#/admin') ||
-        url.hash.toLowerCase() === '#admin'
-      ) {
-        url.hash = '';
-      }
-      window.history.replaceState({}, '', url.toString());
-    }
-    setIsAdminRoute(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
   const isGuestActiveToday = guestEntryDate === currentDayKey;
   const isEntryAuthLocked =
     !appState.student.loggedIn && !isGuestActiveToday;
@@ -1840,20 +1751,17 @@ export default function App() {
       ? 'pretest'
       : null;
 
-  useEffect(() => {
-    if (!isAdminRoute && gateStage === null && !initialPageTrackedRef.current) {
-      initialPageTrackedRef.current = true;
-      void trackActivityEvent('page_view', VIEW_PAGE_LABELS[currentView] || currentView);
+  const handleExitAdmin = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', '/');
     }
-  }, [currentView, gateStage, isAdminRoute]);
+    setIsAdminRoute(false);
+  }, []);
 
   if (isAdminRoute) {
     return (
       <>
-        <AdminSheetsView
-          onExitAdmin={handleExitAdmin}
-          onToast={showToast}
-        />
+        <AdminSheetsView onExitAdmin={handleExitAdmin} onToast={showToast} />
         <Toast
           visible={toastState.visible}
           emoji={toastState.emoji}
@@ -1887,6 +1795,7 @@ export default function App() {
           <EntryAuthGate
             pdpaAccepted={appState.pdpaConsent.accepted}
             onSubmitEmailAuth={handleSubmitEmailAuth}
+            onGoogleSignIn={handleGoogleSignIn}
             onSendPasswordReset={handleSendPasswordReset}
             onContinueAsGuest={handleContinueAsGuest}
           />
@@ -2024,6 +1933,7 @@ export default function App() {
         pdpaAccepted={appState.pdpaConsent.accepted}
         onClose={() => setAuthModalOpen(false)}
         onSubmitEmailAuth={handleSubmitEmailAuth}
+        onGoogleSignIn={handleGoogleSignIn}
         onResendVerification={handleResendVerification}
         onRefreshVerification={handleRefreshVerification}
         onSendPasswordReset={handleSendPasswordReset}

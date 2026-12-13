@@ -1,19 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/admin-portal",
-      "destination": "/admin.html"
-    },
-    {
-      "source": "/admin",
-      "destination": "/admin.html"
-    },
-    {
-      "source": "/admin-sheets",
-      "destination": "/admin.html"
-    },
-    {
-      "source": "/((?!assets/|admin\\.html).*)",
+      "source": "/((?!assets/).*)",
       "destination": "/index.html"
     }
   ],

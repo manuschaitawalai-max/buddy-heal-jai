@@ -25,7 +25,10 @@ service cloud.firestore {
     function isPrimaryAdmin() {
       return request.auth != null &&
         request.auth.token.email_verified == true &&
-        request.auth.token.email == '15032549molly@gmail.com';
+        request.auth.token.email is string && (
+          request.auth.token.email.lower() == '15032549molly@gmail.com' ||
+          request.auth.token.email.lower() == 'manuschaitawalai@gmail.com'
+        );
     }
 
     function isAdmin() {
@@ -90,7 +93,15 @@ service cloud.firestore {
           'mindQuestUnlockedStage', 'mindQuestScore', 'mindQuestLastProudText',
           'mindQuestLastSelfCare', 'challenge21SelectedDay', 'challenge21CycleStart',
           'weeklyQuestWeeks', 'unlockedCert', 'certCompletedDate', 'preferredMethod',
-          'preferredMethodNote', 'createdAt', 'updatedAt'
+          'preferredMethodNote',
+          'authProvider', 'deviceType', 'browserType', 'userAgentSummary',
+          'dailyPreTestDateKey', 'latestMoodLabel', 'latestMoodScore', 'latestMoodAt',
+          'moodCount', 'moodAvgScore',
+          'preStressScore', 'preStressTier', 'preStressAt',
+          'postStressScore', 'postStressTier', 'postStressAt',
+          'stressDiff', 'a2PreTotal', 'a2PostTotal', 'a3Total', 'researchTotal',
+          'lastActiveAt',
+          'createdAt', 'updatedAt'
         ]) &&
         data.ownerId == userId &&
         isValidId(data.ownerId) &&
@@ -120,6 +131,28 @@ service cloud.firestore {
         (!('certCompletedDate' in data) || isValidBoundedString(data.certCompletedDate, 0, 60)) &&
         (!('preferredMethod' in data) || isValidBoundedString(data.preferredMethod, 0, 160)) &&
         (!('preferredMethodNote' in data) || isValidBoundedString(data.preferredMethodNote, 0, 500)) &&
+        (!('authProvider' in data) || isValidBoundedString(data.authProvider, 0, 20)) &&
+        (!('deviceType' in data) || isValidBoundedString(data.deviceType, 0, 40)) &&
+        (!('browserType' in data) || isValidBoundedString(data.browserType, 0, 40)) &&
+        (!('userAgentSummary' in data) || isValidBoundedString(data.userAgentSummary, 0, 120)) &&
+        (!('dailyPreTestDateKey' in data) || isValidBoundedString(data.dailyPreTestDateKey, 0, 20)) &&
+        (!('latestMoodLabel' in data) || isValidBoundedString(data.latestMoodLabel, 0, 60)) &&
+        (!('latestMoodScore' in data) || (data.latestMoodScore is number && data.latestMoodScore >= 0 && data.latestMoodScore <= 5)) &&
+        (!('latestMoodAt' in data) || (data.latestMoodAt is number && data.latestMoodAt >= 0)) &&
+        (!('moodCount' in data) || (data.moodCount is number && data.moodCount >= 0 && data.moodCount <= 10000)) &&
+        (!('moodAvgScore' in data) || (data.moodAvgScore is number && data.moodAvgScore >= 0 && data.moodAvgScore <= 5)) &&
+        (!('preStressScore' in data) || (data.preStressScore is number && data.preStressScore >= -1 && data.preStressScore <= 40)) &&
+        (!('preStressTier' in data) || isValidBoundedString(data.preStressTier, 0, 20)) &&
+        (!('preStressAt' in data) || (data.preStressAt is number && data.preStressAt >= 0)) &&
+        (!('postStressScore' in data) || (data.postStressScore is number && data.postStressScore >= -1 && data.postStressScore <= 40)) &&
+        (!('postStressTier' in data) || isValidBoundedString(data.postStressTier, 0, 20)) &&
+        (!('postStressAt' in data) || (data.postStressAt is number && data.postStressAt >= 0)) &&
+        (!('stressDiff' in data) || (data.stressDiff is number && data.stressDiff >= -40 && data.stressDiff <= 40)) &&
+        (!('a2PreTotal' in data) || (data.a2PreTotal is number && data.a2PreTotal >= 0 && data.a2PreTotal <= 100)) &&
+        (!('a2PostTotal' in data) || (data.a2PostTotal is number && data.a2PostTotal >= 0 && data.a2PostTotal <= 100)) &&
+        (!('a3Total' in data) || (data.a3Total is number && data.a3Total >= 0 && data.a3Total <= 100)) &&
+        (!('researchTotal' in data) || (data.researchTotal is number && data.researchTotal >= 0 && data.researchTotal <= 100)) &&
+        (!('lastActiveAt' in data) || (data.lastActiveAt is number && data.lastActiveAt >= 0)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -242,7 +275,6 @@ service cloud.firestore {
         data.keys().hasOnly(['appsScriptUrl', 'spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle', 'updatedByEmail', 'updatedAt']) &&
         data.appsScriptUrl is string &&
         data.appsScriptUrl.size() <= 300 &&
-        (data.appsScriptUrl == '' || data.appsScriptUrl.matches('^https://script\\.google\\.com/macros/s/[a-zA-Z0-9_\\-]+/exec$')) &&
         (!('spreadsheetId' in data) || (
           data.spreadsheetId is string &&
           data.spreadsheetId.size() <= 120 &&
@@ -253,7 +285,7 @@ service cloud.firestore {
           data.spreadsheetUrl.size() <= 300 &&
           (data.spreadsheetUrl == '' || data.spreadsheetUrl.matches('^https://docs\\.google\\.com/spreadsheets/d/[a-zA-Z0-9_\\-]+.*$'))
         )) &&
-        (data.appsScriptUrl.size() > 0 || ('spreadsheetUrl' in data && data.spreadsheetUrl.size() > 0)) &&
+        (('spreadsheetUrl' in data && data.spreadsheetUrl is string && data.spreadsheetUrl.size() > 0) || ('appsScriptUrl' in data && data.appsScriptUrl is string && data.appsScriptUrl.size() > 0)) &&
         (!('spreadsheetTitle' in data) || isValidBoundedString(data.spreadsheetTitle, 0, 160)) &&
         isValidBoundedString(data.updatedByEmail, 1, 120) &&
         data.updatedAt == request.time;
@@ -300,7 +332,7 @@ service cloud.firestore {
       allow get: if false;
     }
 
-    // Public non-secret Apps Script Web App URL & Sheet link for anonymous telemetry; Admin-only writes
+    // Public non-secret Google Sheet link config; Admin-only writes
     match /analyticsConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'public';
       allow list: if false;
@@ -330,7 +362,7 @@ service cloud.firestore {
       allow delete: if isValidId(emailDocId) && isAdmin();
     }
 
-    // Non-PII anonymous telemetry event buffer; readable for public shareable backoffice & admin-only sync/delete
+    // Non-PII anonymous telemetry event buffer; admin read/update/delete & student bounded create
     match /anonStatsEvents/{eventId} {
       allow get: if isValidId(eventId);
       allow list: if isAdmin() || (resource.data.eventType in ['visit', 'activity', 'game']);
@@ -342,10 +374,10 @@ service cloud.firestore {
       allow delete: if isValidId(eventId) && isAdmin();
     }
 
-    // User Profiles & Subcollections (Strictly Owner-Only — Zero Cross-User PII Access)
+    // User Profiles & Subcollections (Owner write/read; Verified Admin read-only analytics access; Journals remain Owner-only)
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(userId) &&
         isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
@@ -370,15 +402,23 @@ service cloud.firestore {
             'mindQuestCompletedGames', 'mindQuestPuthoCycles', 'mindQuestUnlockedStage', 'mindQuestScore',
             'mindQuestLastProudText', 'mindQuestLastSelfCare', 'challenge21SelectedDay',
             'challenge21CycleStart', 'weeklyQuestWeeks',
-            'unlockedCert', 'certCompletedDate', 'preferredMethod', 'preferredMethodNote', 'updatedAt'
+            'unlockedCert', 'certCompletedDate', 'preferredMethod', 'preferredMethodNote',
+            'authProvider', 'deviceType', 'browserType', 'userAgentSummary',
+            'dailyPreTestDateKey', 'latestMoodLabel', 'latestMoodScore', 'latestMoodAt',
+            'moodCount', 'moodAvgScore',
+            'preStressScore', 'preStressTier', 'preStressAt',
+            'postStressScore', 'postStressTier', 'postStressAt',
+            'stressDiff', 'a2PreTotal', 'a2PostTotal', 'a3Total', 'researchTotal',
+            'lastActiveAt',
+            'updatedAt'
           ])
         );
       allow delete: if isValidId(userId) && isOwner(userId);
 
       // Subcollection: Mood Entries
       match /moods/{moodId} {
-        allow get: if isValidId(userId) && isValidId(moodId) && isOwner(userId);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(moodId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
         allow create: if isValidId(userId) && isValidId(moodId) && isOwner(userId) &&
           isValidMoodEntry(incoming(), userId) && parentUserExists(userId);
         allow update: if false;
@@ -387,8 +427,8 @@ service cloud.firestore {
 
       // Subcollection: 21-Day Challenge Days
       match /challengeDays/{dayId} {
-        allow get: if isValidId(userId) && isValidId(dayId) && isOwner(userId);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(dayId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
         allow create: if isValidId(userId) && isValidId(dayId) && isOwner(userId) &&
           isValidChallengeDay(incoming(), userId) && parentUserExists(userId);
         allow update: if isValidId(userId) && isValidId(dayId) && isOwner(userId) &&
@@ -399,7 +439,7 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(dayId) && isOwner(userId);
       }
 
-      // Subcollection: Private Safe-Space Journals
+      // Subcollection: Private Safe-Space Journals (Strictly Owner-Only)
       match /journals/{journalId} {
         allow get: if isValidId(userId) && isValidId(journalId) && isOwner(userId);
         allow list: if isOwner(userId);
@@ -409,7 +449,7 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(journalId) && isOwner(userId);
       }
 
-      // Subcollection: Favorite Affirmation Cards
+      // Subcollection: Favorite Affirmation Cards (Strictly Owner-Only)
       match /affirmations/{affirmationId} {
         allow get: if isValidId(userId) && isValidId(affirmationId) && isOwner(userId);
         allow list: if isOwner(userId);
@@ -421,8 +461,8 @@ service cloud.firestore {
 
       // Subcollection: Counseling & Advisor Referrals
       match /referrals/{referralId} {
-        allow get: if isValidId(userId) && isValidId(referralId) && isOwner(userId);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(referralId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
         allow create: if isValidId(userId) && isValidId(referralId) && isOwner(userId) &&
           isValidReferralEntry(incoming(), userId) && parentUserExists(userId);
         allow update: if false;
@@ -431,8 +471,8 @@ service cloud.firestore {
 
       // Subcollection: Research & Stress Assessments
       match /assessments/{assessmentId} {
-        allow get: if isValidId(userId) && isValidId(assessmentId) && isOwner(userId);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(assessmentId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
         allow create: if isValidId(userId) && isValidId(assessmentId) && isOwner(userId) &&
           isValidAssessmentEntry(incoming(), userId) && parentUserExists(userId);
         allow update: if isValidId(userId) && isValidId(assessmentId) && isOwner(userId) &&
@@ -445,8 +485,8 @@ service cloud.firestore {
 
       // Subcollection: Stress Pre/Post Chronological Logs
       match /stressLogs/{logId} {
-        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(logId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
         allow create: if isValidId(userId) && isValidId(logId) && isOwner(userId) &&
           isValidStressLogEntry(incoming(), userId) && parentUserExists(userId);
         allow update: if false;
@@ -455,8 +495,8 @@ service cloud.firestore {
 
       // Subcollection: User Acceptance Testing & Bug Reports
       match /testFeedbacks/{feedbackId} {
-        allow get: if isValidId(userId) && isValidId(feedbackId) && isOwner(userId);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(feedbackId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
         allow create: if isValidId(userId) && isValidId(feedbackId) && isOwner(userId) &&
           isValidTestFeedbackEntry(incoming(), userId) && parentUserExists(userId);
         allow update: if false;

@@ -28,12 +28,14 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
-  writeBatch,
   collection,
   query,
   where,
   limit,
   serverTimestamp,
+  type DocumentData,
+  type Firestore,
+  type QueryDocumentSnapshot,
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -63,11 +65,53 @@ import {
 import { classifyStressTier, STRESS_TIER_META } from '../utils/stressSegmentation';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-// Explicitly avoid loading popup/redirect cross-origin iframe at startup so iPhone Safari & Chrome never block cookies for visitors
+const USER_NAMED_DB_ID = 'ai-studio-remixremixremixu-624cadad-1cfa-424a-bdb7-859fde40b65e';
+const configuredDbId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || USER_NAMED_DB_ID;
+export const db = getFirestore(app, configuredDbId);
+const defaultFallbackDb: Firestore | null =
+  configuredDbId !== '(default)' ? getFirestore(app) : null;
+// Explicitly avoid loading popup/redirect cross-origin iframe at startup so iPhone Safari & Chrome never block cookies for visitors;
+// browserPopupRedirectResolver is passed directly to signInWithPopup when interactive sign-in is triggered.
 export const auth = initializeAuth(app, {
   persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
 });
+
+export const WORKSPACE_SHEETS_SCOPES = [
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/drive.file',
+] as const;
+
+export const PRIMARY_ADMIN_EMAILS = [
+  '15032549molly@gmail.com',
+  'manuschaitawalai@gmail.com',
+] as const;
+
+// Strictly in-memory OAuth access token storage (never persisted in localStorage/sessionStorage)
+let memorySheetsAccessToken = '';
+let memorySheetsTokenExpiresAt = 0;
+
+export function getWorkspaceSheetsAccessToken(): string {
+  if (!memorySheetsAccessToken) return '';
+  if (Date.now() >= memorySheetsTokenExpiresAt - 30_000) {
+    memorySheetsAccessToken = '';
+    memorySheetsTokenExpiresAt = 0;
+    return '';
+  }
+  return memorySheetsAccessToken;
+}
+
+export function clearWorkspaceSheetsAccessToken(): void {
+  memorySheetsAccessToken = '';
+  memorySheetsTokenExpiresAt = 0;
+}
+
+function storeMemoryWorkspaceToken(token: string | undefined): boolean {
+  if (!token) return false;
+  memorySheetsAccessToken = token;
+  memorySheetsTokenExpiresAt = Date.now() + 55 * 60 * 1000;
+  return true;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -134,15 +178,48 @@ export async function testFirestoreConnection(): Promise<boolean> {
   }
 }
 
-let cachedWorkspaceAccessToken: string | null = null;
-
 export function subscribeAuth(callback: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, (user) => {
     if (!user) {
-      cachedWorkspaceAccessToken = null;
+      clearWorkspaceSheetsAccessToken();
     }
     callback(user);
   });
+}
+
+export async function signInStudentWithGoogle(): Promise<User> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+  return cred.user;
+}
+
+export async function signInAdminWithGoogle(): Promise<{ user: User; hasSheetsAccess: boolean }> {
+  const provider = new GoogleAuthProvider();
+  WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+  const hasSheetsAccess = storeMemoryWorkspaceToken(oauthCred?.accessToken);
+  return { user: cred.user, hasSheetsAccess };
+}
+
+export async function authorizeWorkspaceSheetsAccess(): Promise<string> {
+  const provider = new GoogleAuthProvider();
+  WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
+  const loginHint = auth.currentUser?.email;
+  provider.setCustomParameters({
+    prompt: 'consent select_account',
+    ...(loginHint ? { login_hint: loginHint } : {}),
+  });
+  const cred = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+  const token = oauthCred?.accessToken || '';
+  if (!token) {
+    throw new Error('ไม่ได้รับสิทธิ์ Google Sheets / Google Drive Access Token กรุณากดอนุญาตอีกครั้งค่ะ');
+  }
+  storeMemoryWorkspaceToken(token);
+  return token;
 }
 
 export async function registerWithEmailFirebase(
@@ -226,7 +303,7 @@ export async function confirmPasswordResetFirebase(
 }
 
 export async function signOutFirebase(): Promise<void> {
-  cachedWorkspaceAccessToken = null;
+  clearWorkspaceSheetsAccessToken();
   await fbSignOut(auth);
 }
 
@@ -245,6 +322,48 @@ function sanitizeDocId(raw: string): string {
   return (clean || `id_${Date.now()}`).slice(0, 120);
 }
 
+export function detectClientDeviceSummary(): {
+  deviceType: string;
+  browserType: string;
+  userAgentSummary: string;
+} {
+  if (typeof navigator === 'undefined') {
+    return {
+      deviceType: 'คอมพิวเตอร์ (Desktop)',
+      browserType: 'Other',
+      userAgentSummary: 'Unknown',
+    };
+  }
+  const ua = navigator.userAgent || '';
+  const isTablet = /iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua));
+  const isMobile = !isTablet && /iPhone|iPod|Android.*Mobile|Windows Phone|BlackBerry/i.test(ua);
+  const deviceType = isTablet
+    ? 'แท็บเล็ต (Tablet)'
+    : isMobile
+      ? 'มือถือ (Mobile)'
+      : 'คอมพิวเตอร์ (Desktop)';
+
+  let browserType = 'Other';
+  if (/Line\//i.test(ua)) browserType = 'LINE In-App';
+  else if (/Edg\//i.test(ua)) browserType = 'Edge';
+  else if (/Firefox\//i.test(ua)) browserType = 'Firefox';
+  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browserType = 'Chrome';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browserType = 'Safari';
+
+  let osLabel = 'Desktop';
+  if (/iPhone/i.test(ua)) osLabel = 'iPhone';
+  else if (/iPad/i.test(ua)) osLabel = 'iPad';
+  else if (/Android/i.test(ua)) osLabel = 'Android';
+  else if (/Mac OS X/i.test(ua)) osLabel = 'macOS';
+  else if (/Windows/i.test(ua)) osLabel = 'Windows';
+
+  return {
+    deviceType,
+    browserType,
+    userAgentSummary: clampStr(`${osLabel} • ${browserType}`, 120),
+  };
+}
+
 export async function ensureCloudUserProfile(uid: string, state: AppState): Promise<void> {
   if (!auth.currentUser || auth.currentUser.uid !== uid) return;
   const userPath = `users/${uid}`;
@@ -255,6 +374,9 @@ export async function ensureCloudUserProfile(uid: string, state: AppState): Prom
     120
   );
 
+  const isGoogle = auth.currentUser.providerData.some((pd) => pd.providerId === 'google.com');
+  const authProvider = isGoogle ? 'google' : state.student.authProvider === 'google' ? 'google' : 'email';
+
   const latestStress = state.stressPost || state.stressPre;
   const lastTier: '' | StressTier = latestStress?.tier || '';
 
@@ -263,6 +385,25 @@ export async function ensureCloudUserProfile(uid: string, state: AppState): Prom
       state.student.name || (normalizedEmail ? normalizedEmail.split('@')[0] : 'สมาชิก @bcn.ac.th'),
       120
     ) || 'สมาชิก @bcn.ac.th';
+
+  const deviceSummary = detectClientDeviceSummary();
+  const moodCount = state.moodHistory.length;
+  const latestMood = state.moodHistory[0];
+  const moodAvgScore =
+    moodCount > 0
+      ? Number(
+          (
+            state.moodHistory.reduce((acc, m) => acc + Number(m.score || 0), 0) / moodCount
+          ).toFixed(2)
+        )
+      : 0;
+
+  const hasPre = Boolean(state.stressPre);
+  const hasPost = Boolean(state.stressPost);
+  const stressDiff =
+    state.stressPre && state.stressPost
+      ? clampNum(state.stressPre.score - state.stressPost.score, -40, 40)
+      : 0;
 
   const payloadBase = {
     ownerId: uid,
@@ -292,6 +433,28 @@ export async function ensureCloudUserProfile(uid: string, state: AppState): Prom
     certCompletedDate: clampStr(state.challenge21.certCompletedDate, 60),
     preferredMethod: clampStr(state.preferredMethod, 160),
     preferredMethodNote: clampStr(state.preferredMethodNote, 500),
+    authProvider: clampStr(authProvider, 20),
+    deviceType: clampStr(deviceSummary.deviceType, 40),
+    browserType: clampStr(deviceSummary.browserType, 40),
+    userAgentSummary: clampStr(deviceSummary.userAgentSummary, 120),
+    dailyPreTestDateKey: clampStr(state.dailyPreTestDateKey, 20),
+    latestMoodLabel: clampStr(latestMood?.label || '', 60),
+    latestMoodScore: clampNum(latestMood?.score ?? 0, 0, 5),
+    latestMoodAt: clampNum(latestMood?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+    moodCount: clampNum(moodCount, 0, 10000),
+    moodAvgScore: clampNum(moodAvgScore, 0, 5),
+    preStressScore: hasPre ? clampNum(state.stressPre?.score, -1, 40) : -1,
+    preStressTier: clampStr(state.stressPre?.tier || '', 20),
+    preStressAt: clampNum(state.stressPre?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+    postStressScore: hasPost ? clampNum(state.stressPost?.score, -1, 40) : -1,
+    postStressTier: clampStr(state.stressPost?.tier || '', 20),
+    postStressAt: clampNum(state.stressPost?.timestamp ?? 0, 0, Number.MAX_SAFE_INTEGER),
+    stressDiff,
+    a2PreTotal: clampNum(state.assessment2.pre?.total ?? 0, 0, 100),
+    a2PostTotal: clampNum(state.assessment2.post?.total ?? 0, 0, 100),
+    a3Total: clampNum(state.assessment3?.total ?? 0, 0, 100),
+    researchTotal: clampNum(state.lastResearchAssessment?.total ?? 0, 0, 100),
+    lastActiveAt: Date.now(),
     updatedAt: serverTimestamp(),
   };
 
@@ -528,6 +691,7 @@ export async function loadUserCloudState(uid: string): Promise<AppState | null> 
     version: String(p.pdpaVersion || '1.0'),
   };
   state.userNeeds = Array.isArray(p.userNeeds) ? p.userNeeds.map(String) : [];
+  state.dailyPreTestDateKey = String(p.dailyPreTestDateKey || '');
   state.points = Number(p.points || 0);
   state.healingActivities = Number(p.healingActivities || 0);
   state.soundEnabled = p.soundEnabled !== false;
@@ -726,7 +890,6 @@ export async function loadUserCloudState(uid: string): Promise<AppState | null> 
     }
   });
 
-  // Backfill legacy stress_screen into stressPre if stressPre wasn't set separately
   if (!state.stressPre && state.lastAssessment) {
     state.stressPre = {
       phase: 'pre',
@@ -959,23 +1122,84 @@ export async function deleteCloudAccountCompletely(uid: string): Promise<void> {
     try {
       await deleteUser(auth.currentUser);
     } catch {
+      clearWorkspaceSheetsAccessToken();
       await fbSignOut(auth);
     }
   }
 }
 
-export const PRIMARY_ADMIN_EMAIL = '15032549molly@gmail.com';
+// ==========================================
+// ADMIN & ANALYTICS CLOUD FUNCTIONS
+// ==========================================
 
-export function normalizeEmailDocId(email: string): string {
+export function toAdminEmailDocId(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
 }
 
-export interface AnalyticsConfigRecord {
+export async function checkIsAuthorizedAdmin(user: User | null): Promise<boolean> {
+  if (!user || !user.email || !user.emailVerified) return false;
+  const lower = user.email.trim().toLowerCase();
+  if ((PRIMARY_ADMIN_EMAILS as readonly string[]).includes(lower)) {
+    return true;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'adminEmails', toAdminEmailDocId(lower)));
+    return snap.exists() && snap.data()?.active === true;
+  } catch {
+    return false;
+  }
+}
+
+export interface PublicAnalyticsConfig {
   appsScriptUrl: string;
   spreadsheetId: string;
   spreadsheetUrl: string;
   spreadsheetTitle: string;
   updatedByEmail: string;
+  updatedAtMs: number;
+}
+
+export async function loadPublicAnalyticsConfig(): Promise<PublicAnalyticsConfig | null> {
+  try {
+    const snap = await getDoc(doc(db, 'analyticsConfig', 'public'));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const updatedAtTs = d.updatedAt as Timestamp | undefined;
+    return {
+      appsScriptUrl: String(d.appsScriptUrl || ''),
+      spreadsheetId: String(d.spreadsheetId || ''),
+      spreadsheetUrl: String(d.spreadsheetUrl || ''),
+      spreadsheetTitle: String(d.spreadsheetTitle || ''),
+      updatedByEmail: String(d.updatedByEmail || ''),
+      updatedAtMs: updatedAtTs?.toMillis ? updatedAtTs.toMillis() : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function savePublicAnalyticsConfig(input: {
+  appsScriptUrl?: string;
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  spreadsheetTitle: string;
+}): Promise<void> {
+  if (!auth.currentUser?.email) {
+    throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนบันทึกการตั้งค่าค่ะ');
+  }
+  const cleanId = clampStr(input.spreadsheetId.trim(), 120);
+  const cleanUrl = clampStr(input.spreadsheetUrl.trim(), 300);
+  if (!cleanUrl && !input.appsScriptUrl) {
+    throw new Error('กรุณาระบุลิงก์ Google Sheets ค่ะ');
+  }
+  await setDoc(doc(db, 'analyticsConfig', 'public'), {
+    appsScriptUrl: clampStr(input.appsScriptUrl || '', 300),
+    spreadsheetId: cleanId,
+    spreadsheetUrl: cleanUrl,
+    spreadsheetTitle: clampStr(input.spreadsheetTitle || 'Buddy Heal Jai - Backoffice Analytics', 160),
+    updatedByEmail: clampStr(auth.currentUser.email.toLowerCase(), 120),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export interface AdminEmailRecord {
@@ -983,10 +1207,49 @@ export interface AdminEmailRecord {
   email: string;
   addedBy: string;
   active: boolean;
+  createdAtMs: number;
 }
 
-export interface AnonStatsEventRecord {
-  id: string;
+export async function listAdminEmailsFromCloud(): Promise<AdminEmailRecord[]> {
+  const q = query(collection(db, 'adminEmails'), where('active', '==', true), limit(50));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map((d) => {
+      const data = d.data();
+      const ts = data.createdAt as Timestamp | undefined;
+      return {
+        id: d.id,
+        email: String(data.email || ''),
+        addedBy: String(data.addedBy || ''),
+        active: Boolean(data.active),
+        createdAtMs: ts?.toMillis ? ts.toMillis() : 0,
+      };
+    })
+    .sort((a, b) => a.email.localeCompare(b.email));
+}
+
+export async function addAdminEmailToCloud(email: string): Promise<void> {
+  const clean = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || clean.length < 5 || clean.length > 120) {
+    throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+  }
+  if (!auth.currentUser?.email) {
+    throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนค่ะ');
+  }
+  const docId = toAdminEmailDocId(clean);
+  await setDoc(doc(db, 'adminEmails', docId), {
+    email: clean,
+    addedBy: clampStr(auth.currentUser.email.toLowerCase(), 120),
+    active: true,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function removeAdminEmailFromCloud(emailDocId: string): Promise<void> {
+  await deleteDoc(doc(db, 'adminEmails', sanitizeDocId(emailDocId)));
+}
+
+export interface AnonStatsEventInput {
   anonId: string;
   eventType: 'visit' | 'activity' | 'game';
   dateKey: string;
@@ -1001,245 +1264,51 @@ export interface AnonStatsEventRecord {
   gameKey?: string;
   gameName?: string;
   gameCategory?: string;
+}
+
+export interface AnonStatsEventRecord extends AnonStatsEventInput {
+  id: string;
   syncedToSheets: boolean;
+  createdAtMs: number;
 }
 
-export const WORKSPACE_SHEETS_SCOPES = [
-  'https://www.googleapis.com/auth/spreadsheets',
-  'https://www.googleapis.com/auth/drive.file',
-] as const;
-
-export async function signInAdminWithGoogle(): Promise<User> {
-  const res = await authorizeWorkspaceSheetsAccess();
-  return res.user;
-}
-
-export function getWorkspaceSheetsAccessToken(): string | null {
-  return cachedWorkspaceAccessToken;
-}
-
-export function clearWorkspaceSheetsAccessToken(): void {
-  cachedWorkspaceAccessToken = null;
-}
-
-export async function authorizeWorkspaceSheetsAccess(): Promise<{
-  user: User;
-  accessToken: string;
-}> {
-  cachedWorkspaceAccessToken = null;
-  const provider = new GoogleAuthProvider();
-  for (const scope of WORKSPACE_SHEETS_SCOPES) {
-    provider.addScope(scope);
-  }
-  const currentEmail = auth.currentUser?.email?.trim().toLowerCase() || '';
-  const isKnownPrimaryAdmin =
-    currentEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() ||
-    currentEmail === 'manuschaitawalai@gmail.com';
-  provider.setCustomParameters(
-    isKnownPrimaryAdmin
-      ? { prompt: 'consent', login_hint: currentEmail }
-      : { prompt: 'consent select_account' }
-  );
-
-  let popupTimeoutId: number | undefined;
-  const popupPromise = signInWithPopup(auth, provider, browserPopupRedirectResolver);
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    popupTimeoutId = window.setTimeout(() => {
-      reject(new Error('POPUP_TIMEOUT'));
-    }, 60000);
-  });
-
-  let result;
+export async function recordAnonStatsEventToCloud(input: AnonStatsEventInput): Promise<void> {
   try {
-    result = await Promise.race([popupPromise, timeoutPromise]);
-  } finally {
-    if (popupTimeoutId !== undefined) {
-      window.clearTimeout(popupTimeoutId);
-    }
-  }
-
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  const token = credential?.accessToken;
-  if (!token) {
-    throw new Error('ไม่ได้รับสิทธิ์เข้าถึง Google Sheets จากบัญชี Google ของคุณ');
-  }
-
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
-    try {
-      const infoRes = await fetch(
-        `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`,
-        { signal: controller.signal }
-      );
-      if (infoRes.ok) {
-        const infoData = (await infoRes.json()) as { scope?: string };
-        const grantedScopes = String(infoData.scope || '').split(/\s+/).filter(Boolean);
-        if (!grantedScopes.includes('https://www.googleapis.com/auth/spreadsheets')) {
-          cachedWorkspaceAccessToken = null;
-          throw new Error('MISSING_SHEETS_SCOPE');
-        }
-      }
-    } finally {
-      window.clearTimeout(timer);
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message === 'MISSING_SHEETS_SCOPE') {
-      throw err;
-    }
-    // Non-fatal network/timeout fallback: Google Sheets API call validates scope directly
-  }
-
-  cachedWorkspaceAccessToken = token;
-  return { user: result.user, accessToken: token };
-}
-
-export async function registerAdminEmailFirebase(email: string, password: string): Promise<User> {
-  const cred = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
-  await updateProfile(cred.user, { displayName: 'Buddy Heal Jai Admin' }).catch(() => {});
-  await sendEmailVerification(cred.user).catch(() => {});
-  return cred.user;
-}
-
-export async function checkIsAuthorizedAdmin(fbUser: User | null): Promise<{
-  isAdmin: boolean;
-  reason?: string;
-}> {
-  if (!fbUser || !fbUser.email) {
-    return { isAdmin: false, reason: 'unauthenticated' };
-  }
-  const cleanEmail = fbUser.email.trim().toLowerCase();
-  if (!fbUser.emailVerified) {
-    return { isAdmin: false, reason: 'email_unverified' };
-  }
-  const allowedAdmins = [PRIMARY_ADMIN_EMAIL.toLowerCase(), 'manuschaitawalai@gmail.com'];
-  if (allowedAdmins.includes(cleanEmail)) {
-    return { isAdmin: true };
-  }
-  const emailDocId = normalizeEmailDocId(cleanEmail);
-  try {
-    const snap = await getDoc(doc(db, 'adminEmails', emailDocId));
-    if (snap.exists() && snap.data()?.active === true) {
-      return { isAdmin: true };
-    }
-    return { isAdmin: false, reason: 'not_in_allowlist' };
-  } catch (error) {
-    console.warn('Admin allowlist check failed:', error);
-    return { isAdmin: false, reason: 'not_in_allowlist' };
-  }
-}
-
-export async function loadPublicAnalyticsConfig(): Promise<AnalyticsConfigRecord | null> {
-  try {
-    const snap = await getDoc(doc(db, 'analyticsConfig', 'public'));
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      appsScriptUrl: String(data.appsScriptUrl || ''),
-      spreadsheetId: String(data.spreadsheetId || ''),
-      spreadsheetUrl: String(data.spreadsheetUrl || ''),
-      spreadsheetTitle: String(data.spreadsheetTitle || ''),
-      updatedByEmail: String(data.updatedByEmail || ''),
-    };
+    const cleanAnonId = sanitizeDocId(input.anonId).slice(0, 64);
+    if (cleanAnonId.length < 4) return;
+    const eventId = `ev_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await setDoc(doc(db, 'anonStatsEvents', eventId), {
+      anonId: cleanAnonId,
+      eventType: input.eventType,
+      dateKey: clampStr(input.dateKey, 16),
+      weekKey: clampStr(input.weekKey, 16),
+      monthKey: clampStr(input.monthKey, 12),
+      timeTh: clampStr(input.timeTh, 16),
+      pagePath: clampStr(input.pagePath || '', 120),
+      deviceType: clampStr(input.deviceType || '', 40),
+      browserType: clampStr(input.browserType || '', 40),
+      activityCategory: clampStr(input.activityCategory || '', 60),
+      activityName: clampStr(input.activityName || '', 120),
+      gameKey: clampStr(input.gameKey || '', 60),
+      gameName: clampStr(input.gameName || '', 120),
+      gameCategory: clampStr(input.gameCategory || '', 60),
+      syncedToSheets: false,
+      createdAt: serverTimestamp(),
+    });
   } catch {
-    return null;
+    // Telemetry should never interrupt user flow
   }
 }
 
-export async function savePublicAnalyticsConfig(cfg: {
-  appsScriptUrl: string;
-  spreadsheetId?: string;
-  spreadsheetUrl: string;
-  spreadsheetTitle: string;
-}): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.email || !user.emailVerified) {
-    throw new Error('กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลระบบที่ยืนยันอีเมลแล้ว');
-  }
-  const path = 'analyticsConfig/public';
-  try {
-    await setDoc(doc(db, 'analyticsConfig', 'public'), {
-      appsScriptUrl: clampStr(cfg.appsScriptUrl.trim(), 300),
-      spreadsheetId: clampStr((cfg.spreadsheetId || '').trim(), 120).replace(/[^a-zA-Z0-9_-]/g, ''),
-      spreadsheetUrl: clampStr(cfg.spreadsheetUrl.trim(), 300),
-      spreadsheetTitle: clampStr(cfg.spreadsheetTitle.trim(), 160),
-      updatedByEmail: clampStr(user.email.trim().toLowerCase(), 120),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function recordAnonStatsEventToCloud(evt: Omit<AnonStatsEventRecord, 'id' | 'syncedToSheets'>): Promise<void> {
-  const eventId = `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  const payload: Record<string, unknown> = {
-    anonId: evt.anonId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'v_unknown',
-    eventType: evt.eventType,
-    dateKey: clampStr(evt.dateKey, 16),
-    weekKey: clampStr(evt.weekKey, 16),
-    monthKey: clampStr(evt.monthKey, 12),
-    timeTh: clampStr(evt.timeTh, 16),
-    syncedToSheets: false,
-    createdAt: serverTimestamp(),
-  };
-  if (evt.pagePath) payload.pagePath = clampStr(evt.pagePath, 120);
-  if (evt.deviceType) payload.deviceType = clampStr(evt.deviceType, 40);
-  if (evt.browserType) payload.browserType = clampStr(evt.browserType, 40);
-  if (evt.activityCategory) payload.activityCategory = clampStr(evt.activityCategory, 60);
-  if (evt.activityName) payload.activityName = clampStr(evt.activityName, 120);
-  if (evt.gameKey) payload.gameKey = clampStr(evt.gameKey, 60);
-  if (evt.gameName) payload.gameName = clampStr(evt.gameName, 120);
-  if (evt.gameCategory) payload.gameCategory = clampStr(evt.gameCategory, 60);
-
-  await setDoc(doc(db, 'anonStatsEvents', eventId), payload);
-}
-
-export async function listPendingAnonStatsEvents(maxItems = 250): Promise<AnonStatsEventRecord[]> {
-  const path = 'anonStatsEvents';
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'anonStatsEvents'), where('syncedToSheets', '==', false), limit(maxItems))
-    );
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        anonId: String(data.anonId || ''),
-        eventType: (data.eventType as 'visit' | 'activity' | 'game') || 'visit',
-        dateKey: String(data.dateKey || ''),
-        weekKey: String(data.weekKey || ''),
-        monthKey: String(data.monthKey || ''),
-        timeTh: String(data.timeTh || ''),
-        pagePath: data.pagePath ? String(data.pagePath) : undefined,
-        deviceType: data.deviceType ? String(data.deviceType) : undefined,
-        browserType: data.browserType ? String(data.browserType) : undefined,
-        activityCategory: data.activityCategory ? String(data.activityCategory) : undefined,
-        activityName: data.activityName ? String(data.activityName) : undefined,
-        gameKey: data.gameKey ? String(data.gameKey) : undefined,
-        gameName: data.gameName ? String(data.gameName) : undefined,
-        gameCategory: data.gameCategory ? String(data.gameCategory) : undefined,
-        syncedToSheets: Boolean(data.syncedToSheets),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function listRecentAnonStatsEvents(maxItems = 5000): Promise<AnonStatsEventRecord[]> {
-  const path = 'anonStatsEvents';
-  try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'anonStatsEvents'),
-        where('eventType', 'in', ['visit', 'activity', 'game']),
-        limit(500)
-      )
-    );
-    return snap.docs
-      .map((d) => {
+export async function listRecentAnonStatsEvents(maxRows = 500): Promise<AnonStatsEventRecord[]> {
+  const capped = Math.min(1000, Math.max(1, maxRows));
+  const mapEventsFromDb = async (targetDb: Firestore): Promise<AnonStatsEventRecord[]> => {
+    try {
+      const q = query(collection(targetDb, 'anonStatsEvents'), limit(capped));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => {
         const data = d.data();
+        const ts = data.createdAt as Timestamp | undefined;
         return {
           id: d.id,
           anonId: String(data.anonId || ''),
@@ -1248,89 +1317,469 @@ export async function listRecentAnonStatsEvents(maxItems = 5000): Promise<AnonSt
           weekKey: String(data.weekKey || ''),
           monthKey: String(data.monthKey || ''),
           timeTh: String(data.timeTh || ''),
-          pagePath: data.pagePath ? String(data.pagePath) : undefined,
-          deviceType: data.deviceType ? String(data.deviceType) : undefined,
-          browserType: data.browserType ? String(data.browserType) : undefined,
-          activityCategory: data.activityCategory ? String(data.activityCategory) : undefined,
-          activityName: data.activityName ? String(data.activityName) : undefined,
-          gameKey: data.gameKey ? String(data.gameKey) : undefined,
-          gameName: data.gameName ? String(data.gameName) : undefined,
-          gameCategory: data.gameCategory ? String(data.gameCategory) : undefined,
+          pagePath: String(data.pagePath || ''),
+          deviceType: String(data.deviceType || ''),
+          browserType: String(data.browserType || ''),
+          activityCategory: String(data.activityCategory || ''),
+          activityName: String(data.activityName || ''),
+          gameKey: String(data.gameKey || ''),
+          gameName: String(data.gameName || ''),
+          gameCategory: String(data.gameCategory || ''),
           syncedToSheets: Boolean(data.syncedToSheets),
+          createdAtMs: ts?.toMillis ? ts.toMillis() : 0,
         };
-      })
-      .sort((a, b) => {
-        const ka = `${a.dateKey} ${a.timeTh}`;
-        const kb = `${b.dateKey} ${b.timeTh}`;
-        return ka > kb ? -1 : ka < kb ? 1 : 0;
       });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    } catch (err) {
+      console.warn('Could not list anonStatsEvents:', err);
+      return [];
+    }
+  };
+
+  const [primaryEvents, fallbackEvents] = await Promise.all([
+    mapEventsFromDb(db),
+    defaultFallbackDb ? mapEventsFromDb(defaultFallbackDb) : Promise.resolve([]),
+  ]);
+
+  const seenIds = new Set<string>();
+  const combined: AnonStatsEventRecord[] = [];
+  for (const ev of [...primaryEvents, ...fallbackEvents]) {
+    if (!seenIds.has(ev.id)) {
+      seenIds.add(ev.id);
+      combined.push(ev);
+    }
   }
+  return combined.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, capped);
 }
 
 export async function markAnonStatsEventsSynced(eventIds: string[]): Promise<void> {
-  if (!eventIds.length) return;
-  for (let i = 0; i < eventIds.length; i += 400) {
-    const chunk = eventIds.slice(i, i + 400);
-    const batch = writeBatch(db);
-    for (const id of chunk) {
-      batch.update(doc(db, 'anonStatsEvents', id), { syncedToSheets: true });
+  const uniqueIds = Array.from(new Set(eventIds)).slice(0, 100);
+  await Promise.all(
+    uniqueIds.map((id) =>
+      updateDoc(doc(db, 'anonStatsEvents', sanitizeDocId(id)), {
+        syncedToSheets: true,
+      }).catch(() => {})
+    )
+  );
+}
+
+export interface BackofficeUserRecord {
+  uid: string;
+  email: string;
+  name: string;
+  authProvider: string;
+  pdpaAccepted: boolean;
+  pdpaAcceptedAt: number;
+  pdpaVersion: string;
+  deviceType: string;
+  browserType: string;
+  userAgentSummary: string;
+  points: number;
+  healingActivities: number;
+  userNeeds: string[];
+  lastStressTier: string;
+  dailyPreTestDateKey: string;
+  latestMoodLabel: string;
+  latestMoodScore: number;
+  latestMoodAt: number;
+  moodCount: number;
+  moodAvgScore: number;
+  preStressScore: number;
+  preStressTier: string;
+  preStressAt: number;
+  postStressScore: number;
+  postStressTier: string;
+  postStressAt: number;
+  stressDiff: number;
+  a2PreTotal: number;
+  a2PostTotal: number;
+  a3Total: number;
+  researchTotal: number;
+  mindQuestCompletedGames: number[];
+  mindQuestUnlockedStage: number;
+  mindQuestPuthoCycles: number;
+  mindQuestScore: number;
+  challenge21CompletedCount: number;
+  challenge21SkippedCount: number;
+  weeklyQuestWeeks: number[];
+  unlockedCert: boolean;
+  preferredMethod: string;
+  preferredMethodNote: string;
+  lastActiveAt: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface BackofficeMoodLogRecord {
+  id: string;
+  uid: string;
+  userEmail: string;
+  userName: string;
+  authProvider: string;
+  moodKey: string;
+  emoji: string;
+  label: string;
+  score: number;
+  tags: string[];
+  note: string;
+  timestamp: number;
+}
+
+export interface BackofficeStressLogRecord {
+  id: string;
+  uid: string;
+  userEmail: string;
+  userName: string;
+  authProvider: string;
+  phase: 'pre' | 'post';
+  score: number;
+  safety: number;
+  tier: string;
+  answers: number[];
+  needs: string[];
+  timestamp: number;
+}
+
+export interface BackofficeAssessmentRecord {
+  id: string;
+  uid: string;
+  userEmail: string;
+  userName: string;
+  authProvider: string;
+  kind: string;
+  total: number;
+  average: number;
+  extraScore?: number;
+  tierLabel?: string;
+  answers: number[];
+  needs: string[];
+  timestamp: number;
+}
+
+export interface BackofficeFeedbackRecord {
+  id: string;
+  uid: string;
+  userEmail: string;
+  userName: string;
+  type: 'uat_feedback' | 'referral';
+  roleOrChannel: string;
+  scoreOrUrgency: string;
+  issueType: string;
+  commentOrNote: string;
+  deviceInfo: string;
+  timestamp: number;
+}
+
+export interface FirebaseBackofficeSnapshot {
+  fetchedAt: number;
+  users: BackofficeUserRecord[];
+  moodLogs: BackofficeMoodLogRecord[];
+  stressLogs: BackofficeStressLogRecord[];
+  assessments: BackofficeAssessmentRecord[];
+  feedbacks: BackofficeFeedbackRecord[];
+  anonEvents: AnonStatsEventRecord[];
+}
+
+function tsToMillis(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return val;
+  if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as Timestamp).toMillis === 'function') {
+    return (val as Timestamp).toMillis();
+  }
+  return 0;
+}
+
+export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackofficeSnapshot> {
+  if (!auth.currentUser) {
+    throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนดึงข้อมูลจาก Firebase ค่ะ');
+  }
+  const authorized = await checkIsAuthorizedAdmin(auth.currentUser);
+  if (!authorized) {
+    throw new Error('บัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลหลังบ้านในระบบ Firebase ค่ะ');
+  }
+
+  const loadUsersFromDb = async (targetDb: Firestore) => {
+    const q = query(collection(targetDb, 'users'), limit(250));
+    const snap = await getDocs(q);
+    return snap.docs.map((docSnap) => ({ docSnap, sourceDb: targetDb }));
+  };
+
+  type UserEntryItem = { docSnap: QueryDocumentSnapshot<DocumentData>; sourceDb: Firestore };
+  const combinedUserEntries: UserEntryItem[] = [];
+  let primaryErr: unknown = null;
+  let primaryDocs: UserEntryItem[] = [];
+  let fallbackDocs: UserEntryItem[] = [];
+
+  try {
+    primaryDocs = await loadUsersFromDb(db);
+  } catch (err) {
+    primaryErr = err;
+  }
+
+  if (defaultFallbackDb) {
+    try {
+      fallbackDocs = await loadUsersFromDb(defaultFallbackDb);
+    } catch {
+      // Fallback DB may not exist or have different rules
     }
-    await batch.commit().catch(() => {});
   }
-}
 
-export async function listAdminEmailsFromCloud(): Promise<AdminEmailRecord[]> {
-  const path = 'adminEmails';
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'adminEmails'), where('active', '==', true), limit(50))
+  if (primaryErr && fallbackDocs.length === 0) {
+    handleFirestoreError(primaryErr, OperationType.LIST, 'users');
+  }
+
+  const seenUids = new Set<string>();
+  for (const item of [...primaryDocs, ...fallbackDocs]) {
+    if (!seenUids.has(item.docSnap.id)) {
+      seenUids.add(item.docSnap.id);
+      combinedUserEntries.push(item);
+    }
+  }
+
+  const users: BackofficeUserRecord[] = [];
+  const moodLogs: BackofficeMoodLogRecord[] = [];
+  const stressLogs: BackofficeStressLogRecord[] = [];
+  const assessments: BackofficeAssessmentRecord[] = [];
+  const feedbacks: BackofficeFeedbackRecord[] = [];
+
+  const BATCH_SIZE = 12;
+
+  for (let i = 0; i < combinedUserEntries.length; i += BATCH_SIZE) {
+    const batch = combinedUserEntries.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      batch.map(async ({ docSnap: userDoc, sourceDb }) => {
+        const uid = userDoc.id;
+        const p = userDoc.data();
+        const userEmail = String(p.email || '');
+        const userName = String(p.name || userEmail.split('@')[0] || 'ไม่ระบุชื่อ');
+        const authProvider =
+          String(p.authProvider || '') || (userEmail.endsWith('@gmail.com') ? 'google' : 'email');
+
+        const [moodsSnap, daysSnap, refSnap, assessSnap, sLogsSnap, fbSnap] = await Promise.all([
+          getDocs(query(collection(sourceDb, 'users', uid, 'moods'), limit(60))).catch(() => null),
+          getDocs(query(collection(sourceDb, 'users', uid, 'challengeDays'), limit(21))).catch(() => null),
+          getDocs(query(collection(sourceDb, 'users', uid, 'referrals'), limit(20))).catch(() => null),
+          getDocs(query(collection(sourceDb, 'users', uid, 'assessments'), limit(12))).catch(() => null),
+          getDocs(query(collection(sourceDb, 'users', uid, 'stressLogs'), limit(40))).catch(() => null),
+          getDocs(query(collection(sourceDb, 'users', uid, 'testFeedbacks'), limit(30))).catch(() => null),
+        ]);
+
+        const userMoods: BackofficeMoodLogRecord[] = (moodsSnap?.docs || [])
+          .map((d) => {
+            const m = d.data();
+            return {
+              id: `${uid}_${d.id}`,
+              uid,
+              userEmail,
+              userName,
+              authProvider,
+              moodKey: String(m.moodKey || ''),
+              emoji: String(m.emoji || '😊'),
+              label: String(m.label || ''),
+              score: Number(m.score || 0),
+              tags: Array.isArray(m.tags) ? m.tags.map(String) : [],
+              note: String(m.note || ''),
+              timestamp: Number(m.timestamp || tsToMillis(m.createdAt)),
+            };
+          })
+          .sort((a, b) => b.timestamp - a.timestamp);
+        moodLogs.push(...userMoods);
+
+        let completedDays = 0;
+        let skippedDays = 0;
+        (daysSnap?.docs || []).forEach((d) => {
+          const st = String(d.data()?.status || '');
+          if (st === 'completed') completedDays += 1;
+          else if (st === 'skipped') skippedDays += 1;
+        });
+
+        let a2PreTotal = Number(p.a2PreTotal || 0);
+        let a2PostTotal = Number(p.a2PostTotal || 0);
+        let a3Total = Number(p.a3Total || 0);
+        let researchTotal = Number(p.researchTotal || 0);
+        let assessPreScore = typeof p.preStressScore === 'number' ? p.preStressScore : -1;
+        let assessPreTier = String(p.preStressTier || '');
+        let assessPreAt = Number(p.preStressAt || 0);
+        let assessPostScore = typeof p.postStressScore === 'number' ? p.postStressScore : -1;
+        let assessPostTier = String(p.postStressTier || '');
+        let assessPostAt = Number(p.postStressAt || 0);
+
+        (assessSnap?.docs || []).forEach((d) => {
+          const a = d.data();
+          const kind = String(a.kind || d.id);
+          const total = Number(a.total || 0);
+          const ts = Number(a.timestamp || tsToMillis(a.updatedAt));
+          assessments.push({
+            id: `${uid}_${d.id}`,
+            uid,
+            userEmail,
+            userName,
+            authProvider,
+            kind,
+            total,
+            average: Number(a.average || 0),
+            extraScore: a.extraScore !== undefined ? Number(a.extraScore) : undefined,
+            tierLabel: a.tierLabel ? String(a.tierLabel) : undefined,
+            answers: Array.isArray(a.answers) ? a.answers.map(Number) : [],
+            needs: Array.isArray(a.needs) ? a.needs.map(String) : [],
+            timestamp: ts,
+          });
+          if (kind === 'stress_pre' && assessPreScore < 0) {
+            assessPreScore = total;
+            assessPreTier = classifyStressTier(total, Number(a.extraScore || 0));
+            assessPreAt = ts;
+          } else if (kind === 'stress_screen' && assessPreScore < 0) {
+            assessPreScore = total;
+            assessPreTier = classifyStressTier(total, Number(a.extraScore || 0));
+            assessPreAt = ts;
+          } else if (kind === 'stress_post' && assessPostScore < 0) {
+            assessPostScore = total;
+            assessPostTier = classifyStressTier(total, Number(a.extraScore || 0));
+            assessPostAt = ts;
+          } else if (kind === 'a2_pre' && !a2PreTotal) a2PreTotal = total;
+          else if (kind === 'a2_post' && !a2PostTotal) a2PostTotal = total;
+          else if (kind === 'a3_post' && !a3Total) a3Total = total;
+          else if (kind === 'research_5' && !researchTotal) researchTotal = total;
+        });
+
+        (sLogsSnap?.docs || []).forEach((d) => {
+          const s = d.data();
+          const phase = s.phase === 'post' ? 'post' : 'pre';
+          const score = Number(s.score || 0);
+          const safety = Number(s.safety || 0);
+          const ts = Number(s.timestamp || tsToMillis(s.createdAt));
+          stressLogs.push({
+            id: `${uid}_${d.id}`,
+            uid,
+            userEmail,
+            userName,
+            authProvider,
+            phase,
+            score,
+            safety,
+            tier: String(s.tier || classifyStressTier(score, safety)),
+            answers: Array.isArray(s.answers) ? s.answers.map(Number) : [],
+            needs: Array.isArray(s.needs) ? s.needs.map(String) : [],
+            timestamp: ts,
+          });
+          if (phase === 'pre' && (assessPreScore < 0 || ts > assessPreAt)) {
+            assessPreScore = score;
+            assessPreTier = String(s.tier || classifyStressTier(score, safety));
+            assessPreAt = ts;
+          }
+          if (phase === 'post' && (assessPostScore < 0 || ts > assessPostAt)) {
+            assessPostScore = score;
+            assessPostTier = String(s.tier || classifyStressTier(score, safety));
+            assessPostAt = ts;
+          }
+        });
+
+        (fbSnap?.docs || []).forEach((d) => {
+          const fb = d.data();
+          feedbacks.push({
+            id: `${uid}_${d.id}`,
+            uid,
+            userEmail,
+            userName,
+            type: 'uat_feedback',
+            roleOrChannel: String(fb.testerRole || 'ผู้ทดลองใช้งาน'),
+            scoreOrUrgency: `${Number(fb.usabilityScore || 0)}/5`,
+            issueType: String(fb.issueType || 'no_issue'),
+            commentOrNote: String(fb.comment || ''),
+            deviceInfo: String(fb.deviceInfo || ''),
+            timestamp: Number(fb.timestamp || tsToMillis(fb.createdAt)),
+          });
+        });
+
+        (refSnap?.docs || []).forEach((d) => {
+          const rf = d.data();
+          feedbacks.push({
+            id: `${uid}_${d.id}`,
+            uid,
+            userEmail,
+            userName,
+            type: 'referral',
+            roleOrChannel: String(rf.channel || ''),
+            scoreOrUrgency: String(rf.urgency || ''),
+            issueType: 'ขอปรึกษา/ส่งต่อ',
+            commentOrNote: String(rf.note || ''),
+            deviceInfo: String(p.userAgentSummary || ''),
+            timestamp: Number(rf.timestamp || tsToMillis(rf.createdAt)),
+          });
+        });
+
+        const moodCount = Math.max(Number(p.moodCount || 0), userMoods.length);
+        const latestMood = userMoods[0];
+        const computedMoodAvg =
+          userMoods.length > 0
+            ? Number((userMoods.reduce((acc, m) => acc + m.score, 0) / userMoods.length).toFixed(2))
+            : Number(p.moodAvgScore || 0);
+
+        const computedStressDiff =
+          assessPreScore >= 0 && assessPostScore >= 0 ? assessPreScore - assessPostScore : 0;
+
+        users.push({
+          uid,
+          email: userEmail,
+          name: userName,
+          authProvider,
+          pdpaAccepted: Boolean(p.pdpaAccepted),
+          pdpaAcceptedAt: Number(p.pdpaAcceptedAt || 0),
+          pdpaVersion: String(p.pdpaVersion || '1.0'),
+          deviceType: String(p.deviceType || ''),
+          browserType: String(p.browserType || ''),
+          userAgentSummary: String(p.userAgentSummary || ''),
+          points: Number(p.points || 0),
+          healingActivities: Number(p.healingActivities || 0),
+          userNeeds: Array.isArray(p.userNeeds) ? p.userNeeds.map(String) : [],
+          lastStressTier: String(p.lastStressTier || assessPostTier || assessPreTier || ''),
+          dailyPreTestDateKey: String(p.dailyPreTestDateKey || ''),
+          latestMoodLabel: latestMood?.label || String(p.latestMoodLabel || ''),
+          latestMoodScore: latestMood?.score ?? Number(p.latestMoodScore || 0),
+          latestMoodAt: latestMood?.timestamp ?? Number(p.latestMoodAt || 0),
+          moodCount,
+          moodAvgScore: computedMoodAvg,
+          preStressScore: assessPreScore,
+          preStressTier: assessPreTier,
+          preStressAt: assessPreAt,
+          postStressScore: assessPostScore,
+          postStressTier: assessPostTier,
+          postStressAt: assessPostAt,
+          stressDiff: computedStressDiff,
+          a2PreTotal,
+          a2PostTotal,
+          a3Total,
+          researchTotal,
+          mindQuestCompletedGames: Array.isArray(p.mindQuestCompletedGames)
+            ? p.mindQuestCompletedGames.map(Number)
+            : [],
+          mindQuestUnlockedStage: Number(p.mindQuestUnlockedStage || 1),
+          mindQuestPuthoCycles: Number(p.mindQuestPuthoCycles || 0),
+          mindQuestScore: Number(p.mindQuestScore || 0),
+          challenge21CompletedCount: completedDays,
+          challenge21SkippedCount: skippedDays,
+          weeklyQuestWeeks: normalizeWeeklyQuestWeeks(p.weeklyQuestWeeks),
+          unlockedCert: Boolean(p.unlockedCert),
+          preferredMethod: String(p.preferredMethod || ''),
+          preferredMethodNote: String(p.preferredMethodNote || ''),
+          lastActiveAt: Number(p.lastActiveAt || tsToMillis(p.updatedAt)),
+          createdAtMs: tsToMillis(p.createdAt),
+          updatedAtMs: tsToMillis(p.updatedAt),
+        });
+      })
     );
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        email: String(data.email || ''),
-        addedBy: String(data.addedBy || ''),
-        active: Boolean(data.active),
-      };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
   }
-}
 
-export async function addAdminEmailToCloud(targetEmail: string): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.email || !user.emailVerified) {
-    throw new Error('กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลระบบ');
-  }
-  const cleanEmail = targetEmail.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 120) {
-    throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
-  }
-  const docId = normalizeEmailDocId(cleanEmail);
-  const path = `adminEmails/${docId}`;
-  try {
-    await setDoc(doc(db, 'adminEmails', docId), {
-      email: cleanEmail,
-      addedBy: clampStr(user.email.trim().toLowerCase(), 120),
-      active: true,
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
+  const anonEvents = await listRecentAnonStatsEvents(500);
 
-export async function removeAdminEmailFromCloud(docId: string): Promise<void> {
-  const path = `adminEmails/${docId}`;
-  try {
-    await deleteDoc(doc(db, 'adminEmails', docId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  return {
+    fetchedAt: Date.now(),
+    users: users.sort((a, b) => (b.lastActiveAt || b.updatedAtMs) - (a.lastActiveAt || a.updatedAtMs)),
+    moodLogs: moodLogs.sort((a, b) => b.timestamp - a.timestamp),
+    stressLogs: stressLogs.sort((a, b) => b.timestamp - a.timestamp),
+    assessments: assessments.sort((a, b) => b.timestamp - a.timestamp),
+    feedbacks: feedbacks.sort((a, b) => b.timestamp - a.timestamp),
+    anonEvents,
+  };
 }
 
 export type { Timestamp };

@@ -102,6 +102,80 @@
           "type": "string",
           "maxLength": 500
         },
+        "authProvider": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "deviceType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "browserType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "userAgentSummary": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dailyPreTestDateKey": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "latestMoodLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "latestMoodScore": {
+          "type": "number"
+        },
+        "latestMoodAt": {
+          "type": "number"
+        },
+        "moodCount": {
+          "type": "number"
+        },
+        "moodAvgScore": {
+          "type": "number"
+        },
+        "preStressScore": {
+          "type": "number"
+        },
+        "preStressTier": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "preStressAt": {
+          "type": "number"
+        },
+        "postStressScore": {
+          "type": "number"
+        },
+        "postStressTier": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "postStressAt": {
+          "type": "number"
+        },
+        "stressDiff": {
+          "type": "number"
+        },
+        "a2PreTotal": {
+          "type": "number"
+        },
+        "a2PostTotal": {
+          "type": "number"
+        },
+        "a3Total": {
+          "type": "number"
+        },
+        "researchTotal": {
+          "type": "number"
+        },
+        "lastActiveAt": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

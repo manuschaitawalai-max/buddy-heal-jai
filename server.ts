@@ -22,17 +22,6 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get(['/admin-portal', '/admin', '/admin-sheets'], (_req: Request, res: Response) => {
-      const adminFile = path.join(distDir, 'admin.html');
-      const fallbackFile = path.join(distDir, 'index.html');
-      if (fs.existsSync(adminFile)) {
-        res.sendFile(adminFile);
-      } else if (fs.existsSync(fallbackFile)) {
-        res.sendFile(fallbackFile);
-      } else {
-        res.status(404).send('Build output not found');
-      }
-    });
     app.get('/{*splat}', (_req: Request, res: Response) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
