@@ -1,0 +1,604 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Nursing student profile, PDPA consent status, wellbeing score, user needs, Mind Quest state, and 21-day challenge summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ward": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "pdpaAccepted": {
+          "type": "boolean"
+        },
+        "pdpaAcceptedAt": {
+          "type": "number"
+        },
+        "pdpaVersion": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "userNeeds": {
+          "type": "array"
+        },
+        "lastStressTier": {
+          "type": "string",
+          "enum": ["normal", "moderate", "high", ""]
+        },
+        "points": {
+          "type": "number"
+        },
+        "healingActivities": {
+          "type": "number"
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "mindQuestCompletedGames": {
+          "type": "array"
+        },
+        "mindQuestPuthoCycles": {
+          "type": "number"
+        },
+        "mindQuestUnlockedStage": {
+          "type": "number"
+        },
+        "mindQuestScore": {
+          "type": "number"
+        },
+        "mindQuestLastProudText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "mindQuestLastSelfCare": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "challenge21SelectedDay": {
+          "type": "number"
+        },
+        "challenge21CycleStart": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "weeklyQuestWeeks": {
+          "type": "array"
+        },
+        "unlockedCert": {
+          "type": "boolean"
+        },
+        "certCompletedDate": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "preferredMethod": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "preferredMethodNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "name",
+        "points",
+        "healingActivities",
+        "soundEnabled",
+        "mindQuestCompletedGames",
+        "mindQuestPuthoCycles",
+        "mindQuestUnlockedStage",
+        "challenge21SelectedDay",
+        "unlockedCert",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MoodEntry": {
+      "title": "MoodEntry",
+      "description": "Single mood check-in record with optional stressor tags and note.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "moodKey": {
+          "type": "string",
+          "enum": ["happy", "cheerful", "relaxed", "neutral", "sad", "heartbroken", "stressed", "exhausted"]
+        },
+        "emoji": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "score": {
+          "type": "number"
+        },
+        "tags": {
+          "type": "array"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "moodKey", "emoji", "label", "score", "tags", "note", "timestamp", "createdAt"]
+    },
+    "ChallengeDay": {
+      "title": "ChallengeDay",
+      "description": "Status for one day (1..21) of the 21-day Mind Quest challenge.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "day": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "skipped", "pending"]
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "activity": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "day", "status", "dateKey", "activity", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Private safe-space journal entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "text", "timestamp", "createdAt"]
+    },
+    "AffirmationEntry": {
+      "title": "AffirmationEntry",
+      "description": "Saved favorite affirmation card.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "emoji": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "enum": ["all", "ward", "exam", "self"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "emoji", "text", "category", "createdAt"]
+    },
+    "ReferralEntry": {
+      "title": "ReferralEntry",
+      "description": "Counseling or advisor referral request.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "urgency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "channel", "urgency", "note", "timestamp", "createdAt"]
+    },
+    "AssessmentEntry": {
+      "title": "AssessmentEntry",
+      "description": "Saved Pre/Post stress screening or research assessment submission.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["research_5", "stress_screen", "stress_pre", "stress_post", "a2_pre", "a2_post", "a3_post"]
+        },
+        "answers": {
+          "type": "array"
+        },
+        "total": {
+          "type": "number"
+        },
+        "average": {
+          "type": "number"
+        },
+        "extraScore": {
+          "type": "number"
+        },
+        "tierLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "needs": {
+          "type": "array"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "kind", "answers", "total", "average", "timestamp", "updatedAt"]
+    },
+    "StressLogEntry": {
+      "title": "StressLogEntry",
+      "description": "Chronological Pre/Post stress screening log for Before & After trend tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["pre", "post"]
+        },
+        "score": {
+          "type": "number"
+        },
+        "safety": {
+          "type": "number"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["normal", "moderate", "high"]
+        },
+        "answers": {
+          "type": "array"
+        },
+        "needs": {
+          "type": "array"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "phase", "score", "safety", "tier", "answers", "needs", "timestamp", "createdAt"]
+    },
+    "TestFeedbackEntry": {
+      "title": "TestFeedbackEntry",
+      "description": "Real-user acceptance test (UAT) & bug report submitted by peer testers.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testerRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "usabilityScore": {
+          "type": "number"
+        },
+        "issueType": {
+          "type": "string",
+          "enum": ["no_issue", "ui_mobile", "logic_flow", "content", "other"]
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "deviceInfo": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "testerRole", "usabilityScore", "issueType", "comment", "deviceInfo", "timestamp", "createdAt"]
+    },
+    "AnalyticsConfig": {
+      "title": "AnalyticsConfig",
+      "description": "Public non-secret Google Apps Script Web App endpoint and Google Sheet link for anonymous statistics.",
+      "type": "object",
+      "properties": {
+        "appsScriptUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^(|https://script\\.google\\.com/macros/s/[a-zA-Z0-9_\\-]+/exec)$"
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "spreadsheetUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["appsScriptUrl", "updatedByEmail", "updatedAt"]
+    },
+    "AdminEmailEntry": {
+      "title": "AdminEmailEntry",
+      "description": "Allowlisted admin email document keyed by normalized alphanumeric email ID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "addedBy", "active", "createdAt"]
+    },
+    "AnonStatsEvent": {
+      "title": "AnonStatsEvent",
+      "description": "Strictly non-PII anonymous usage telemetry event queued for Google Sheets synchronization.",
+      "type": "object",
+      "properties": {
+        "anonId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["visit", "activity", "game"]
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 16
+        },
+        "weekKey": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12
+        },
+        "timeTh": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "pagePath": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "deviceType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "browserType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "activityCategory": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "activityName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gameKey": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "gameName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gameCategory": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "syncedToSheets": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["anonId", "eventType", "dateKey", "weekKey", "monthKey", "timeTh", "syncedToSheets", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private nursing student wellbeing profile, PDPA consent, and progress summary."
+    },
+    "/users/{userId}/moods/{moodId}": {
+      "schema": { "$ref": "#/entities/MoodEntry" },
+      "description": "User mood check-in history entries."
+    },
+    "/users/{userId}/challengeDays/{dayId}": {
+      "schema": { "$ref": "#/entities/ChallengeDay" },
+      "description": "21-day Mind Quest challenge completion/skip status per day."
+    },
+    "/users/{userId}/journals/{journalId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Private safe-space journal entries."
+    },
+    "/users/{userId}/affirmations/{affirmationId}": {
+      "schema": { "$ref": "#/entities/AffirmationEntry" },
+      "description": "Saved favorite affirmation cards."
+    },
+    "/users/{userId}/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/ReferralEntry" },
+      "description": "Submitted counseling and advisor referral requests."
+    },
+    "/users/{userId}/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/AssessmentEntry" },
+      "description": "Saved Pre/Post stress screening and research assessments."
+    },
+    "/users/{userId}/stressLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StressLogEntry" },
+      "description": "Pre/Post stress screening timeline logs for Before & After comparison."
+    },
+    "/users/{userId}/testFeedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/TestFeedbackEntry" },
+      "description": "User acceptance testing (UAT) & bug reports."
+    },
+    "/analyticsConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AnalyticsConfig" },
+      "description": "Public non-secret Apps Script webhook URL and Google Sheet reference; writable strictly by verified admins."
+    },
+    "/adminEmails/{emailDocId}": {
+      "schema": { "$ref": "#/entities/AdminEmailEntry" },
+      "description": "Additional admin emails invited by verified admins."
+    },
+    "/anonStatsEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AnonStatsEvent" },
+      "description": "Strictly non-PII anonymous usage telemetry events for the shareable public analytics backoffice and Google Sheets sync; mutations/deletes restricted to verified admins."
+    }
+  }
+}

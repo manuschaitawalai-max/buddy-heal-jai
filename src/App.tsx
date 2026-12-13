@@ -1,0 +1,2130 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthModal } from './components/AuthModal';
+import { EntryAuthGate } from './components/EntryAuthGate';
+import { HeaderNav } from './components/HeaderNav';
+import { StressPreTestGate } from './components/StressPreTestGate';
+import { Toast } from './components/Toast';
+import { MOOD_META } from './data/content';
+import {
+  addAffirmationToCloud,
+  addJournalToCloud,
+  addMoodToCloud,
+  addReferralToCloud,
+  addStressLogToCloud,
+  addTestFeedbackToCloud,
+  auth,
+  clearChallengeDaysInCloud,
+  clearCloudUserData,
+  confirmPasswordResetFirebase,
+  deleteCloudAccountCompletely,
+  deleteJournalFromCloud,
+  ensureCloudUserProfile,
+  loadUserCloudState,
+  loginWithEmailFirebase,
+  registerWithEmailFirebase,
+  reloadCurrentFirebaseUser,
+  resendVerificationEmail,
+  saveAssessmentToCloud,
+  saveChallengeDayToCloud,
+  sendPasswordResetFirebase,
+  signOutFirebase,
+  subscribeAuth,
+  syncMissingSubcollectionsToCloud,
+  testFirestoreConnection,
+  verifyPasswordResetCodeFirebase,
+} from './services/firebase';
+import {
+  trackActivityEvent,
+  trackGameEvent,
+  trackPageVisit,
+} from './services/googleSheets';
+import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  clearLocalCurrentState,
+  clearSessionMarker,
+  hydrateIndexedDBAccounts,
+  loadLocalAccounts,
+  loadLocalStateImmediate,
+  persistLocalState,
+  saveLocalAccounts,
+} from './services/localPersistence';
+import type {
+  AffirmationItem,
+  AppState,
+  Assessment2Record,
+  Assessment3Result,
+  ChallengeDayInfo,
+  JournalEntry,
+  MoodEntry,
+  MoodKey,
+  ReferralRequest,
+  StressTestRecord,
+  SyncState,
+  UserTestFeedback,
+  ViewName,
+} from './types/app';
+import { soundEngine } from './utils/audio';
+import {
+  buildLineSummary,
+  copyToClipboardSafe,
+  createDefaultState,
+  DEFAULT_STUDENT_NAME,
+  formatThaiDate,
+  formatThaiDateTime,
+  getCurrentCycleWeek,
+  getCycleElapsedDay,
+  getLocalDateKey,
+  hasCompletedToday21Day,
+  hasCompletedTodayPreTest,
+  hashPasswordText,
+  hasMeaningfulProgress,
+  is21DayCycleComplete,
+  isBcnCollegeEmail,
+  mergeRicherState,
+  normalizeWeeklyQuestWeeks,
+} from './utils/helpers';
+import { classifyStressTier, STRESS_TIER_META } from './utils/stressSegmentation';
+import { AdminSheetsView } from './views/AdminSheetsView';
+import { AssessmentView } from './views/AssessmentView';
+import { GamesView } from './views/GamesView';
+import { HealingView } from './views/HealingView';
+import { HomeView } from './views/HomeView';
+import { MindQuestView } from './views/MindQuestView';
+import { MoodView } from './views/MoodView';
+import { ProgressView } from './views/ProgressView';
+
+const GUEST_ENTRY_SESSION_KEY = 'bhj_guest_entry_date_v1';
+const ENTRY_MODE_LOGGED_KEY = 'bhj_entry_mode_logged_v1';
+
+const VIEW_PAGE_LABELS: Record<ViewName, string> = {
+  home: 'หน้าแรก (Home)',
+  mood: 'เช็กอินอารมณ์ (Mood Check-in)',
+  mindquest: 'Mind Quest & 21 วัน',
+  games: 'เกมผ่อนคลาย (Relaxing Games)',
+  healing: 'มุมฮีลใจ (Healing Corner)',
+  assessment: 'แบบประเมินความเครียด & วิจัย',
+  progress: 'ความก้าวหน้า (Progress)',
+};
+
+function trackEntryModeOnce(modeLabel: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = `${ENTRY_MODE_LOGGED_KEY}:${modeLabel}`;
+    if (window.sessionStorage.getItem(key) === '1') return;
+    window.sessionStorage.setItem(key, '1');
+  } catch {
+    // Ignore storage restrictions
+  }
+  void trackActivityEvent('entry_mode', modeLabel);
+}
+
+function readGuestEntryDate(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.sessionStorage.getItem(GUEST_ENTRY_SESSION_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function isAdminBackofficeUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const hash = window.location.hash.toLowerCase();
+  return (
+    pathname === '/admin' ||
+    pathname === '/admin-portal' ||
+    pathname === '/admin-sheets' ||
+    pathname.endsWith('/admin.html') ||
+    params.get('page') === 'admin' ||
+    params.get('page') === 'admin-portal' ||
+    params.get('admin') === '1' ||
+    hash === '#/admin' ||
+    hash === '#admin' ||
+    hash === '#/admin-portal' ||
+    hash === '#/admin-sheets'
+  );
+}
+
+
+function applyAuto21DayProgress(
+  prev: AppState,
+  activityLabel: string,
+  options?: { markWeeklyQuest?: boolean }
+): {
+  nextChallenge21: AppState['challenge21'];
+  recordedDayInfo: ChallengeDayInfo | null;
+  justUnlockedCert: boolean;
+} {
+  const todayKey = getLocalDateKey(new Date());
+  const cycleStartDateKey = prev.challenge21.cycleStartDateKey || todayKey;
+  const maxAllowedDay = getCycleElapsedDay(cycleStartDateKey);
+  const currentWeek = getCurrentCycleWeek(cycleStartDateKey);
+  const existingWeeks = normalizeWeeklyQuestWeeks(prev.challenge21.weeklyQuestWeeks);
+  const nextWeeks = options?.markWeeklyQuest
+    ? normalizeWeeklyQuestWeeks([...existingWeeks, currentWeek])
+    : existingWeeks;
+
+  const nextDays: Record<number, ChallengeDayInfo> = { ...(prev.challenge21.daysStatus || {}) };
+  const alreadyDoneToday = hasCompletedToday21Day(prev.challenge21, todayKey);
+
+  let recordedDayInfo: ChallengeDayInfo | null = null;
+  let nextCompletedDates = [...prev.challenge21.completedDates];
+  let nextSelectedDay = prev.challenge21.selectedDay || 1;
+
+  if (!alreadyDoneToday) {
+    let targetDay = Math.min(maxAllowedDay, Math.max(1, prev.challenge21.selectedDay || 1));
+    const curInfo = nextDays[targetDay];
+    if (curInfo && curInfo.status === 'completed') {
+      const nextOpen = Array.from({ length: maxAllowedDay }, (_, idx) => idx + 1).find(
+        (d) => nextDays[d]?.status !== 'completed'
+      );
+      targetDay = nextOpen || 0;
+    }
+
+    if (targetDay >= 1 && targetDay <= maxAllowedDay) {
+      recordedDayInfo = {
+        day: targetDay,
+        status: 'completed',
+        dateKey: todayKey,
+        activity: activityLabel || 'กิจกรรมดูแลใจ',
+      };
+      nextDays[targetDay] = recordedDayInfo;
+      if (!nextCompletedDates.includes(todayKey)) {
+        nextCompletedDates = [...nextCompletedDates, todayKey].sort();
+      }
+      const nextUnfinished = Array.from({ length: maxAllowedDay }, (_, idx) => idx + 1).find(
+        (d) => nextDays[d]?.status !== 'completed'
+      );
+      nextSelectedDay = nextUnfinished || targetDay;
+    }
+  }
+
+  const tempChallenge: AppState['challenge21'] = {
+    ...prev.challenge21,
+    cycleStartDateKey,
+    weeklyQuestWeeks: nextWeeks,
+    daysStatus: nextDays,
+    completedDates: nextCompletedDates,
+    selectedDay: nextSelectedDay,
+  };
+  const cycleComplete = is21DayCycleComplete(tempChallenge);
+  const justUnlockedCert = cycleComplete && !prev.challenge21.unlockedCert;
+
+  return {
+    nextChallenge21: {
+      ...tempChallenge,
+      unlockedCert: prev.challenge21.unlockedCert || cycleComplete,
+      certCompletedDate:
+        prev.challenge21.certCompletedDate ||
+        (cycleComplete ? formatThaiDate(new Date()) : ''),
+    },
+    recordedDayInfo,
+    justUnlockedCert,
+  };
+}
+
+export default function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isAdminBackofficeUrl());
+  const [appState, setAppState] = useState<AppState>(() => loadLocalStateImmediate());
+  const [currentDayKey, setCurrentDayKey] = useState<string>(() => getLocalDateKey());
+  const [currentView, setCurrentView] = useState<ViewName>('home');
+  const [guestEntryDate, setGuestEntryDate] = useState<string>(() => readGuestEntryDate());
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [resetOobCode, setResetOobCode] = useState('');
+  const [resetAccountEmail, setResetAccountEmail] = useState('');
+  const [resetVerifyError, setResetVerifyError] = useState<string | null>(null);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [resetFormError, setResetFormError] = useState<string | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncState>('saved');
+  const [syncMessage, setSyncMessage] = useState('💾 บันทึกในเครื่องพร้อมใช้งาน');
+  const [toastState, setToastState] = useState<{ visible: boolean; emoji: string; text: string }>({
+    visible: false,
+    emoji: '💙',
+    text: '',
+  });
+
+  const appStateRef = useRef<AppState>(appState);
+  appStateRef.current = appState;
+  const toastTimerRef = useRef<number | null>(null);
+  const syncLockRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingProfileSeedRef = useRef<{ email: string; state: AppState } | null>(null);
+  const initialPageTrackedRef = useRef(false);
+
+  const showToast = useCallback((emoji: string, text: string) => {
+    setToastState({ visible: true, emoji, text });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastState((prev) => ({ ...prev, visible: false }));
+    }, 3200);
+  }, []);
+
+  const commitLocalState = useCallback((updater: (prev: AppState) => AppState): AppState => {
+    const next = updater(appStateRef.current);
+    appStateRef.current = next;
+    setAppState(next);
+    persistLocalState(next);
+    return next;
+  }, []);
+
+  const syncCloudSafe = useCallback(async (task: (uid: string) => Promise<void>) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setSyncStatus('saving');
+    setSyncMessage('☁️ กำลังบันทึกคลาวด์...');
+    try {
+      await task(user.uid);
+      setSyncStatus('saved');
+      setSyncMessage('☁️ ซิงค์คลาวด์สำเร็จ');
+    } catch (err) {
+      console.error('Cloud sync failed:', err);
+      setSyncStatus('offline');
+      setSyncMessage('💾 บันทึกในเครื่องแล้ว (รอซิงค์)');
+    }
+  }, []);
+
+  const syncWithFirebaseUser = useCallback((fbUser: FirebaseUser): Promise<void> => {
+    const run = async () => {
+      const isGoogle = fbUser.providerData.some((pd) => pd.providerId === 'google.com');
+      const provider: 'google' | 'email' = isGoogle ? 'google' : 'email';
+      const cur = appStateRef.current;
+
+      const emailKey = (fbUser.email || cur.student.username || '').trim().toLowerCase();
+      const seedMatch =
+        pendingProfileSeedRef.current &&
+        pendingProfileSeedRef.current.email === emailKey
+          ? pendingProfileSeedRef.current.state
+          : null;
+      if (seedMatch) {
+        pendingProfileSeedRef.current = null;
+      }
+
+      const localAcc = emailKey ? loadLocalAccounts()[emailKey] : undefined;
+      const isDifferentLoggedInUser =
+        cur.student.loggedIn && Boolean(cur.student.uid) && cur.student.uid !== fbUser.uid;
+
+      let baseSource: AppState;
+      if (seedMatch) {
+        baseSource = seedMatch;
+      } else if (isDifferentLoggedInUser) {
+        baseSource = localAcc?.appState ?? createDefaultState();
+      } else if (localAcc?.appState && (!cur.student.loggedIn || cur.student.username.toLowerCase() === emailKey)) {
+        baseSource = mergeRicherState(cur, localAcc.appState);
+      } else {
+        baseSource = cur;
+      }
+
+      const existingChosenName =
+        baseSource.student.name && baseSource.student.name !== DEFAULT_STUDENT_NAME
+          ? baseSource.student.name.trim()
+          : (fbUser.displayName || '').trim();
+      const handleName =
+        existingChosenName ||
+        (emailKey ? emailKey.split('@')[0] : DEFAULT_STUDENT_NAME);
+
+      const baseWithUser: AppState = {
+        ...baseSource,
+        student: {
+          ...baseSource.student,
+          loggedIn: true,
+          uid: fbUser.uid,
+          username: fbUser.email || baseSource.student.username,
+          name: handleName,
+          studentId: '',
+          year: '',
+          ward: '',
+          authProvider: provider,
+          emailVerified: Boolean(fbUser.emailVerified),
+        },
+      };
+
+      setSyncStatus('saving');
+      setSyncMessage('☁️ กำลังซิงค์ข้อมูลและหัวใจ...');
+
+      try {
+        const cloudState = await loadUserCloudState(fbUser.uid);
+
+        const merged = cloudState
+          ? mergeRicherState(cloudState, baseWithUser)
+          : baseWithUser;
+        merged.student.loggedIn = true;
+        merged.student.uid = fbUser.uid;
+        merged.student.username = fbUser.email || merged.student.username;
+        merged.student.authProvider = provider;
+        merged.student.emailVerified = Boolean(fbUser.emailVerified);
+
+        appStateRef.current = merged;
+        setAppState(merged);
+        persistLocalState(merged);
+        trackEntryModeOnce(
+          provider === 'google'
+            ? 'บัญชี Google (@gmail / Google Sign-In)'
+            : 'บัญชีนักศึกษา (@bcn.ac.th)'
+        );
+        if (hasCompletedTodayPreTest(merged)) {
+          setCurrentView('home');
+        }
+
+        await ensureCloudUserProfile(fbUser.uid, merged);
+        await syncMissingSubcollectionsToCloud(fbUser.uid, cloudState, merged);
+
+        setSyncStatus('saved');
+        setSyncMessage('☁️ ซิงค์คลาวด์สำเร็จ (ใช้ได้ทุกเครื่อง)');
+      } catch (err) {
+        console.error('Cloud profile sync error:', err);
+        appStateRef.current = baseWithUser;
+        setAppState(baseWithUser);
+        persistLocalState(baseWithUser);
+        if (hasCompletedTodayPreTest(baseWithUser)) {
+          setCurrentView('home');
+        }
+        setSyncStatus('offline');
+        setSyncMessage('💾 บันทึกในเครื่องแล้ว (รอซิงค์)');
+      }
+    };
+
+    const nextTask = syncLockRef.current.then(run, run);
+    syncLockRef.current = nextTask;
+    return nextTask;
+  }, []);
+
+  // Test Firestore reachability & hydrate IndexedDB backups on mount
+  useEffect(() => {
+    let active = true;
+
+    void testFirestoreConnection().then((ok) => {
+      if (!active) return;
+      if (!ok) {
+        setSyncStatus('offline');
+        setSyncMessage('💾 โหมดออฟไลน์ (บันทึกในเครื่อง)');
+      }
+    });
+
+    void hydrateIndexedDBAccounts().then(({ accounts, session, mainState }) => {
+      if (!active) return;
+      if (auth.currentUser) return;
+      const cur = appStateRef.current;
+      if (!cur.student.loggedIn && session?.loggedIn && session.username) {
+        const acc = accounts[session.username.toLowerCase()];
+        if (acc?.appState) {
+          const restored = mergeRicherState(acc.appState, mainState);
+          restored.student.loggedIn = true;
+          appStateRef.current = restored;
+          setAppState(restored);
+          persistLocalState(restored);
+          return;
+        }
+      }
+      if (mainState && !hasMeaningfulProgress(cur) && hasMeaningfulProgress(mainState)) {
+        const merged = mergeRicherState(mainState, cur);
+        appStateRef.current = merged;
+        setAppState(merged);
+        persistLocalState(merged);
+      }
+    });
+
+    const unsub = subscribeAuth((fbUser) => {
+      if (!active || !fbUser) return;
+      void syncWithFirebaseUser(fbUser);
+    });
+
+    const handleOnline = () => {
+      if (auth.currentUser) {
+        void syncWithFirebaseUser(auth.currentUser);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      active = false;
+      unsub();
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [syncWithFirebaseUser]);
+
+  useEffect(() => {
+    if (!isAdminRoute) {
+      void trackPageVisit('/');
+    }
+  }, [isAdminRoute]);
+
+  const navigate = useCallback(
+    (view: ViewName) => {
+      const cur = appStateRef.current;
+      const todayKey = getLocalDateKey();
+      const guestOk = readGuestEntryDate() === todayKey;
+      if (!cur.student.loggedIn && !guestOk) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showToast('🔐', 'กรุณาเข้าสู่ระบบ หรือเลือกเข้าใช้งานโดยไม่ล็อกอินก่อนค่ะ');
+        return;
+      }
+      if (!hasCompletedTodayPreTest(cur)) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showToast('🩺', 'กรุณาทำแบบประเมิน Pre-test ประจำวันให้เสร็จก่อนเข้าสู่หน้าแรกค่ะ');
+        return;
+      }
+      setCurrentView(view);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      void trackActivityEvent('page_view', VIEW_PAGE_LABELS[view] || view);
+    },
+    [showToast]
+  );
+
+  const handleContinueAsGuest = useCallback(() => {
+    const todayKey = getLocalDateKey();
+    try {
+      window.sessionStorage.setItem(GUEST_ENTRY_SESSION_KEY, todayKey);
+    } catch {
+      // Ignore storage errors
+    }
+    setCurrentDayKey(todayKey);
+    setGuestEntryDate(todayKey);
+    commitLocalState((prev) => ({
+      ...prev,
+      pdpaConsent: prev.pdpaConsent.accepted
+        ? prev.pdpaConsent
+        : { accepted: true, acceptedAt: Date.now(), version: '1.0' },
+    }));
+    trackEntryModeOnce('ผู้ใช้งานทั่วไป (ไม่ล็อกอิน)');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!hasCompletedTodayPreTest(appStateRef.current)) {
+      showToast('🩺', 'เข้าสู่ขั้นตอนที่ 2: กรุณาทำแบบประเมิน Pre-test ประจำวันก่อนเข้าเว็บค่ะ');
+    }
+  }, [commitLocalState, showToast]);
+
+  const handleToggleSound = useCallback(() => {
+    const next = commitLocalState((prev) => ({
+      ...prev,
+      soundEnabled: !prev.soundEnabled,
+    }));
+    showToast(
+      next.soundEnabled ? '🔊' : '🔇',
+      next.soundEnabled ? 'เปิดเสียงเอฟเฟกต์แล้ว' : 'ปิดเสียงเอฟเฟกต์แล้ว'
+    );
+    void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
+  }, [commitLocalState, showToast, syncCloudSafe]);
+
+  const handleAddPoints = useCallback(
+    (amount: number, reason: string) => {
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        points: prev.points + amount,
+      }));
+      if (reason) showToast('💖', `+${amount} คะแนนพลังใจ: ${reason}`);
+      void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
+      void trackActivityEvent('buddy_interaction', reason || 'แตะส่งพลังใจให้น้องบัดดี้');
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSaveMood = useCallback(
+    (entry: MoodEntry) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+
+      const next = commitLocalState((prev) => {
+        const auto = applyAuto21DayProgress(prev, 'เช็กอินอารมณ์ประจำวัน');
+        dayInfoToSync = auto.recordedDayInfo;
+        return {
+          ...prev,
+          points: prev.points + 15,
+          moodHistory: [entry, ...prev.moodHistory],
+          challenge21: auto.nextChallenge21,
+        };
+      });
+
+      soundEngine.playChime(next.soundEnabled);
+      showToast('💖', `+15 คะแนนพลังใจ: บันทึกอารมณ์ "${entry.label}"`);
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await addMoodToCloud(uid, entry);
+        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+      });
+      void trackActivityEvent('mood_checkin', `เช็กอินอารมณ์: ${entry.label}`);
+      if (dayInfoToSync) {
+        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
+      }
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSaveResearchAssessment = useCallback(
+    (total: number, answers: number[], dateStr: string) => {
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        points: prev.points + 10,
+        lastResearchAssessment: { total, answers, date: dateStr },
+      }));
+      soundEngine.playChime(next.soundEnabled);
+      showToast('🧪', 'บันทึกผลประเมินตามเกณฑ์งานวิจัยแล้ว (+10 คะแนน)');
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await saveAssessmentToCloud(uid, 'research', {
+          kind: 'research_5',
+          answers,
+          total,
+          average: Number((total / answers.length).toFixed(2)),
+          timestamp: Date.now(),
+        });
+      });
+      void trackActivityEvent('research_assessment', 'ทำแบบประเมินตามเกณฑ์งานวิจัย');
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleCompleteMqGame = useCallback(
+    (
+      gameNum: number,
+      bonusPoints: number,
+      reason: string,
+      extra?: { proudText?: string; selfCare?: string }
+    ) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+      let justUnlocked = false;
+      let weeklyProgressed = false;
+      let firstTime = false;
+
+      const next = commitLocalState((prev) => {
+        const alreadyDone = prev.mindQuest.completedGames.includes(gameNum);
+        firstTime = !alreadyDone;
+        const completedGames = alreadyDone
+          ? prev.mindQuest.completedGames
+          : [...prev.mindQuest.completedGames, gameNum].sort((a, b) => a - b);
+
+        const prevWeeksLen = normalizeWeeklyQuestWeeks(prev.challenge21.weeklyQuestWeeks).length;
+        const auto = applyAuto21DayProgress(prev, reason || `Mind Quest เกมที่ ${gameNum}`, {
+          markWeeklyQuest: true,
+        });
+        dayInfoToSync = auto.recordedDayInfo;
+        justUnlocked = auto.justUnlockedCert;
+        weeklyProgressed = auto.nextChallenge21.weeklyQuestWeeks.length > prevWeeksLen;
+
+        return {
+          ...prev,
+          points: prev.points + (firstTime ? bonusPoints : 0),
+          challenge21: auto.nextChallenge21,
+          mindQuest: {
+            ...prev.mindQuest,
+            completedGames,
+            activeGame: gameNum,
+            score: prev.mindQuest.score + (firstTime ? bonusPoints : 5),
+            lastProudText: extra?.proudText ?? prev.mindQuest.lastProudText,
+            lastSelfCare: extra?.selfCare ?? prev.mindQuest.lastSelfCare,
+          },
+        };
+      });
+
+      soundEngine.playChime(next.soundEnabled);
+      if (firstTime) {
+        showToast('💖', `+${bonusPoints} คะแนนพลังใจ: ${reason}`);
+      } else {
+        showToast('🏅', `ทบทวน${reason}สำเร็จแล้ว!`);
+      }
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+      });
+      void trackGameEvent(`mindquest_${gameNum}`, `Mind Quest เกมที่ ${gameNum}`, 'Mind Quest');
+      if (weeklyProgressed) {
+        void trackActivityEvent('weekly_quest', 'ผ่านภารกิจ Mind Quest รายสัปดาห์');
+      }
+      if (dayInfoToSync) {
+        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
+      }
+      if (justUnlocked) {
+        void trackActivityEvent('challenge_21_complete', 'สำเร็จภารกิจครบ 21 วัน');
+      }
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleIncrementPuthoCycle = useCallback(
+    (manual: boolean) => {
+      let reachedFive = false;
+      const next = commitLocalState((prev) => {
+        const nextCycles = prev.mindQuest.puthoCycles + 1;
+        reachedFive = nextCycles >= 5 && !prev.mindQuest.completedGames.includes(2);
+        return {
+          ...prev,
+          points: prev.points + (manual ? 5 : 0),
+          mindQuest: {
+            ...prev.mindQuest,
+            puthoCycles: nextCycles,
+          },
+        };
+      });
+      if (manual) {
+        showToast('🪷', 'บันทึกการหายใจ พุท-โธ +1 รอบ (+5 คะแนน)');
+        void trackActivityEvent('breathing_cycle', 'ฝึกหายใจ พุท-โธ 1 รอบ');
+      }
+      if (reachedFive) {
+        handleCompleteMqGame(2, 20, 'ฝึกหายใจพุท-โธครบ 5 รอบ');
+      } else {
+        void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
+      }
+    },
+    [commitLocalState, handleCompleteMqGame, showToast, syncCloudSafe]
+  );
+
+  const handleResetPuthoCount = useCallback(() => {
+    const next = commitLocalState((prev) => ({
+      ...prev,
+      mindQuest: { ...prev.mindQuest, puthoCycles: 0 },
+    }));
+    showToast('🔄', 'รีเซ็ตจำนวนรอบ พุท-โธ แล้ว');
+    void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
+  }, [commitLocalState, showToast, syncCloudSafe]);
+
+  const handleResetMindQuest = useCallback(() => {
+    const next = commitLocalState((prev) => ({
+      ...prev,
+      mindQuest: {
+        ...prev.mindQuest,
+        completedGames: [],
+        activeGame: 1,
+        score: 0,
+        puthoCycles: 0,
+      },
+    }));
+    showToast('🔄', 'รีเซ็ตภารกิจ Mind Quest ทั้ง 3 ด่านแล้ว');
+    void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
+  }, [commitLocalState, showToast, syncCloudSafe]);
+
+  const handleSelect21Day = useCallback(
+    (day: number) => {
+      const clamped = Math.max(1, Math.min(21, day));
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        challenge21: { ...prev.challenge21, selectedDay: clamped },
+      }));
+      void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
+    },
+    [commitLocalState, syncCloudSafe]
+  );
+
+  const handleComplete21Day = useCallback(
+    (day: number) => {
+      const targetDay = Math.max(1, Math.min(21, day));
+      const todayKey = getLocalDateKey(new Date());
+      const curCh = appStateRef.current.challenge21;
+      const cycleStartDateKey = curCh.cycleStartDateKey || todayKey;
+      const maxAllowedDay = getCycleElapsedDay(cycleStartDateKey);
+
+      if (targetDay > maxAllowedDay) {
+        showToast(
+          '⏳',
+          `ยังไม่ถึงวันตามปฏิทินจริงค่ะ (วันนี้ปลดล็อกถึงวันที่ ${maxAllowedDay}/21 แล้ว — เล่น Mind Quest ได้ทุกวันค่ะ)`
+        );
+        return;
+      }
+
+      const wasDone = curCh.daysStatus[targetDay]?.status === 'completed';
+      if (!wasDone && hasCompletedToday21Day(curCh, todayKey)) {
+        showToast(
+          '📅',
+          'วันนี้บันทึกชาเลนจ์ครบ 1 วันแล้วค่ะ พรุ่งนี้ค่อยมาบันทึกวันถัดไปนะ (แต่เล่น Mind Quest ได้ทุกวันค่ะ)'
+        );
+        return;
+      }
+
+      let newlyCompleted = false;
+      const dayInfo: ChallengeDayInfo = {
+        day: targetDay,
+        status: 'completed',
+        dateKey: todayKey,
+        activity: `บันทึกสำเร็จวันที่ ${targetDay}`,
+      };
+
+      const next = commitLocalState((prev) => {
+        const prevDone = prev.challenge21.daysStatus[targetDay]?.status === 'completed';
+        newlyCompleted = !prevDone;
+        const nextDays = {
+          ...prev.challenge21.daysStatus,
+          [targetDay]: dayInfo,
+        };
+        const completedDates = prev.challenge21.completedDates.includes(todayKey)
+          ? [...prev.challenge21.completedDates]
+          : [...prev.challenge21.completedDates, todayKey].sort();
+
+        const nextUnfinished = Array.from({ length: maxAllowedDay }, (_, idx) => idx + 1).find(
+          (d) => nextDays[d]?.status !== 'completed'
+        );
+
+        const tempChallenge: AppState['challenge21'] = {
+          ...prev.challenge21,
+          cycleStartDateKey,
+          daysStatus: nextDays,
+          completedDates,
+          selectedDay: nextUnfinished || targetDay,
+        };
+        const cycleComplete = is21DayCycleComplete(tempChallenge);
+
+        return {
+          ...prev,
+          points: prev.points + (newlyCompleted ? 20 : 0),
+          challenge21: {
+            ...tempChallenge,
+            unlockedCert: prev.challenge21.unlockedCert || cycleComplete,
+            certCompletedDate:
+              prev.challenge21.certCompletedDate ||
+              (cycleComplete ? formatThaiDate(new Date()) : ''),
+          },
+        };
+      });
+
+      soundEngine.playChime(next.soundEnabled);
+      showToast(
+        '📅',
+        newlyCompleted
+          ? `บันทึกสำเร็จวันที่ ${targetDay} แล้ว (+20 คะแนน)`
+          : `วันที่ ${targetDay} บันทึกสำเร็จเรียบร้อยแล้ว`
+      );
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await saveChallengeDayToCloud(uid, dayInfo);
+      });
+      if (newlyCompleted) {
+        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วัน (ด้วยตนเอง)');
+        if (is21DayCycleComplete(next.challenge21)) {
+          void trackActivityEvent('challenge_21_complete', 'สำเร็จภารกิจครบ 21 วัน');
+        }
+      }
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSkip21Day = useCallback(
+    (day: number) => {
+      const targetDay = Math.max(1, Math.min(21, day));
+      const todayKey = getLocalDateKey(new Date());
+      const cycleStartDateKey = appStateRef.current.challenge21.cycleStartDateKey || todayKey;
+      const maxAllowedDay = getCycleElapsedDay(cycleStartDateKey);
+
+      if (targetDay > maxAllowedDay) {
+        showToast(
+          '⏳',
+          `กดข้ามได้เฉพาะวันที่ปลดล็อกตามปฏิทินจริง (วันที่ 1–${maxAllowedDay}) เท่านั้นค่ะ`
+        );
+        return;
+      }
+
+      const dayInfo: ChallengeDayInfo = {
+        day: targetDay,
+        status: 'skipped',
+        dateKey: todayKey,
+        activity: 'ข้าม',
+      };
+
+      const next = commitLocalState((prev) => {
+        const nextDays = {
+          ...prev.challenge21.daysStatus,
+          [targetDay]: dayInfo,
+        };
+        const nextOpen = Array.from({ length: maxAllowedDay }, (_, idx) => idx + 1).find(
+          (d) => d > targetDay && !nextDays[d]?.status
+        );
+        return {
+          ...prev,
+          challenge21: {
+            ...prev.challenge21,
+            cycleStartDateKey,
+            daysStatus: nextDays,
+            selectedDay: nextOpen || targetDay,
+          },
+        };
+      });
+
+      showToast('⏭️', `ข้ามวันที่ ${targetDay} แล้ว (แสดงสถานะข้าม — กลับมาบันทึกย้อนหลังได้)`);
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await saveChallengeDayToCloud(uid, dayInfo);
+      });
+      void trackActivityEvent('challenge_21_skip', `ข้ามภารกิจ 21 วัน (วันที่ ${targetDay})`);
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleResetMonthly21Day = useCallback(async () => {
+    const todayKey = getLocalDateKey(new Date());
+    const next = commitLocalState((prev) => ({
+      ...prev,
+      challenge21: {
+        completedDates: [],
+        daysStatus: {},
+        selectedDay: 1,
+        unlockedCert: false,
+        certCompletedDate: '',
+        cycleStartDateKey: todayKey,
+        weeklyQuestWeeks: [],
+      },
+    }));
+    const emailKey = next.student.username.trim().toLowerCase();
+    if (emailKey) {
+      const accounts = loadLocalAccounts();
+      if (accounts[emailKey]) {
+        accounts[emailKey] = {
+          ...accounts[emailKey],
+          updatedAt: Date.now(),
+          appState: next,
+        };
+        saveLocalAccounts(accounts);
+      }
+    }
+    showToast('🗓️', 'รีเซ็ตชาเลนจ์ 21 วันและ Mind Quest รายสัปดาห์สำหรับเดือนใหม่แล้ว (0/3 • 0/21)');
+    await syncCloudSafe(async (uid) => {
+      await clearChallengeDaysInCloud(uid);
+      await ensureCloudUserProfile(uid, next);
+    });
+  }, [commitLocalState, showToast, syncCloudSafe]);
+
+  const handleGameReward = useCallback(
+    (points: number, reason: string, activityLabel: string) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+
+      if (points > 0) {
+        const next = commitLocalState((prev) => {
+          const auto = applyAuto21DayProgress(prev, activityLabel);
+          dayInfoToSync = auto.recordedDayInfo;
+          return {
+            ...prev,
+            points: prev.points + points,
+            healingActivities: prev.healingActivities + 1,
+            challenge21: auto.nextChallenge21,
+          };
+        });
+
+        soundEngine.playChime(next.soundEnabled);
+        if (reason) {
+          showToast('💖', `+${points} คะแนนพลังใจ: ${reason}`);
+        }
+
+        void syncCloudSafe(async (uid) => {
+          await ensureCloudUserProfile(uid, next);
+          if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+        });
+      }
+      const gameKey = activityLabel.includes('ฟองสบู่')
+        ? 'relax_bubble'
+        : activityLabel.includes('จับคู่')
+          ? 'relax_memory'
+          : activityLabel.includes('หัวใจ')
+            ? 'relax_catch'
+            : 'relax_quiz';
+      void trackGameEvent(gameKey, activityLabel || 'เกมผ่อนคลาย', 'Relaxing Game');
+      if (dayInfoToSync) {
+        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
+      }
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleRecordHealingActivity = useCallback(
+    (points: number, reason: string, activityLabel: string) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+
+      const next = commitLocalState((prev) => {
+        const auto = applyAuto21DayProgress(prev, activityLabel);
+        dayInfoToSync = auto.recordedDayInfo;
+        return {
+          ...prev,
+          points: prev.points + points,
+          healingActivities: prev.healingActivities + 1,
+          challenge21: auto.nextChallenge21,
+        };
+      });
+
+      if (points > 0 && reason) {
+        showToast('💖', `+${points} คะแนนพลังใจ: ${reason}`);
+      }
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+      });
+      void trackActivityEvent('healing_activity', activityLabel || 'กิจกรรมมุมฮีลใจ');
+      if (dayInfoToSync) {
+        void trackActivityEvent('challenge_21day', 'บันทึกภารกิจ 21 วันอัตโนมัติ');
+      }
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSaveFavoriteAffirmation = useCallback(
+    (item: AffirmationItem) => {
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        favoriteAffirmations: [item, ...prev.favoriteAffirmations],
+      }));
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await addAffirmationToCloud(uid, item);
+      });
+      void trackActivityEvent('affirmation', 'บันทึกการ์ดให้กำลังใจ');
+    },
+    [commitLocalState, syncCloudSafe]
+  );
+
+  const handleSaveJournalEntry = useCallback(
+    (entry: JournalEntry) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+      const next = commitLocalState((prev) => {
+        const auto = applyAuto21DayProgress(prev, 'บันทึกไดอารี่ใจ');
+        dayInfoToSync = auto.recordedDayInfo;
+        return {
+          ...prev,
+          points: prev.points + 10,
+          healingActivities: prev.healingActivities + 1,
+          journalEntries: [entry, ...prev.journalEntries],
+          challenge21: auto.nextChallenge21,
+        };
+      });
+
+      soundEngine.playChime(next.soundEnabled);
+      showToast('📔', 'บันทึกไดอารี่ใจของคุณแล้ว (+10 คะแนน)');
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await addJournalToCloud(uid, entry);
+        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+      });
+      void trackActivityEvent('journal', 'บันทึกไดอารี่ใจ');
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleDeleteJournalEntry = useCallback(
+    (id: string) => {
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        journalEntries: prev.journalEntries.filter((j) => j.id !== id),
+      }));
+      showToast('🗑️', 'ลบข้อความในไดอารี่แล้ว');
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await deleteJournalFromCloud(uid, id);
+      });
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSavePrePostStress = useCallback(
+    (phase: 'pre' | 'post', score: number, safety: number, answers: number[], needs: string[]) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+      const wasTodayPreDone = hasCompletedTodayPreTest(appStateRef.current);
+      const now = Date.now();
+      const todayKey = getLocalDateKey(new Date(now));
+      const tier = classifyStressTier(score, safety);
+      const cleanNeeds = Array.from(
+        new Set(needs.map((n) => String(n).slice(0, 40)))
+      ).slice(0, 6);
+
+      const record: StressTestRecord = {
+        phase,
+        score,
+        safety,
+        answers: answers.slice(0, 10),
+        tier,
+        needs: cleanNeeds,
+        timestamp: now,
+        dateText: formatThaiDateTime(now),
+      };
+
+      const next = commitLocalState((prev) => {
+        const auto = applyAuto21DayProgress(
+          prev,
+          phase === 'pre'
+            ? 'คัดกรองความเครียดก่อนทำกิจกรรม (Pre-test)'
+            : 'ประเมินความเครียดหลังทำกิจกรรม (Post-test)'
+        );
+        dayInfoToSync = auto.recordedDayInfo;
+        const resetOldPost =
+          phase === 'pre' &&
+          prev.stressPost &&
+          getLocalDateKey(new Date(prev.stressPost.timestamp)) !== todayKey;
+        return {
+          ...prev,
+          points: prev.points + 15,
+          userNeeds: cleanNeeds.length ? cleanNeeds : prev.userNeeds,
+          dailyPreTestDateKey: phase === 'pre' ? todayKey : prev.dailyPreTestDateKey,
+          stressPre: phase === 'pre' ? record : prev.stressPre,
+          stressPost: phase === 'post' ? record : resetOldPost ? null : prev.stressPost,
+          stressHistory: [record, ...prev.stressHistory].slice(0, 40),
+          lastAssessment: { score, safety, timestamp: now },
+          challenge21: auto.nextChallenge21,
+        };
+      });
+
+      if (phase === 'pre' && !wasTodayPreDone) {
+        setCurrentView('home');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      soundEngine.playChime(next.soundEnabled);
+      const tierMeta = STRESS_TIER_META[tier];
+      showToast(
+        tier === 'high' ? '🆘' : '📊',
+        `บันทึก ${phase === 'pre' ? 'Pre-test' : 'Post-test'} แล้ว (${tierMeta.thaiLabel}) +15 คะแนน`
+      );
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await saveAssessmentToCloud(uid, phase === 'pre' ? 'stress_pre' : 'stress_post', {
+          kind: phase === 'pre' ? 'stress_pre' : 'stress_post',
+          answers: record.answers,
+          total: score,
+          average: Number((score / 10).toFixed(2)),
+          extraScore: safety,
+          tierLabel: tierMeta.thaiLabel.slice(0, 120),
+          needs: cleanNeeds,
+          timestamp: now,
+        });
+        await addStressLogToCloud(uid, record);
+        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+      });
+      // Log anonymous completion count + non-PII stress tier bucket (never raw answers or user identity)
+      void trackActivityEvent(
+        phase === 'pre' ? 'pre_test' : 'post_test',
+        phase === 'pre'
+          ? `Pre-test (${tierMeta.thaiLabel})`
+          : `Post-test (${tierMeta.thaiLabel})`
+      );
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSubmitTestFeedback = useCallback(
+    (fb: UserTestFeedback) => {
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        testFeedbacks: [fb, ...prev.testFeedbacks].slice(0, 30),
+      }));
+      soundEngine.playChime(next.soundEnabled);
+      showToast('🧪', 'บันทึกผลการทดลองใช้งานจริง (UAT) เรียบร้อยแล้ว');
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await addTestFeedbackToCloud(uid, fb);
+      });
+      void trackActivityEvent('uat_feedback', 'ส่งแบบประเมินการทดลองใช้งานจริง (UAT)');
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleDeleteEntireAccount = useCallback(async () => {
+    const currentEmail = appStateRef.current.student.username.trim().toLowerCase();
+    try {
+      if (auth.currentUser) {
+        await deleteCloudAccountCompletely(auth.currentUser.uid);
+      }
+    } catch (err) {
+      console.error('PDPA deletion error:', err);
+    }
+
+    if (currentEmail) {
+      const accounts = loadLocalAccounts();
+      if (accounts[currentEmail]) {
+        delete accounts[currentEmail];
+        saveLocalAccounts(accounts);
+      }
+    }
+    clearSessionMarker();
+    clearLocalCurrentState();
+    try {
+      window.sessionStorage.removeItem(GUEST_ENTRY_SESSION_KEY);
+    } catch {
+      // Ignore
+    }
+    setGuestEntryDate('');
+    const fresh = createDefaultState();
+    appStateRef.current = fresh;
+    setAppState(fresh);
+    setCurrentView('home');
+    setSyncStatus('saved');
+    setSyncMessage('💾 ลบข้อมูลทั้งหมดเรียบร้อย');
+    showToast('🗑️', 'ลบบัญชีและข้อมูลส่วนบุคคลทั้งหมดถาวรแล้ว (PDPA Erasure)');
+  }, [showToast]);
+
+  const handleSaveReferral = useCallback(
+    (req: ReferralRequest) => {
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        referralRequests: [req, ...prev.referralRequests],
+      }));
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await addReferralToCloud(uid, req);
+      });
+      void trackActivityEvent(
+        'referral',
+        `ส่งต่อ/ขอรับคำปรึกษา: ${req.channel || 'ผู้เชี่ยวชาญ'}`
+      );
+    },
+    [commitLocalState, syncCloudSafe]
+  );
+
+  const handleSaveAssessment2 = useCallback(
+    (record: Assessment2Record) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+      const next = commitLocalState((prev) => {
+        const auto =
+          record.phase === 'post'
+            ? applyAuto21DayProgress(prev, 'ทำแบบประเมินที่ 2 หลังใช้นวัตกรรม')
+            : null;
+        dayInfoToSync = auto?.recordedDayInfo ?? null;
+        return {
+          ...prev,
+          points: prev.points + 15,
+          assessment2: {
+            ...prev.assessment2,
+            [record.phase]: record,
+          },
+          challenge21: auto ? auto.nextChallenge21 : prev.challenge21,
+        };
+      });
+
+      soundEngine.playChime(next.soundEnabled);
+      showToast(
+        '💖',
+        `+15 คะแนนพลังใจ: บันทึกแบบประเมินที่ 2 ${
+          record.phase === 'pre' ? 'ก่อนใช้นวัตกรรม (Pre-test)' : 'หลังใช้นวัตกรรม (Post-test)'
+        }`
+      );
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await saveAssessmentToCloud(uid, record.phase === 'pre' ? 'a2_pre' : 'a2_post', {
+          kind: record.phase === 'pre' ? 'a2_pre' : 'a2_post',
+          answers: record.answers,
+          total: record.total,
+          average: record.mean,
+          timestamp: record.timestamp,
+        });
+        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+      });
+      void trackActivityEvent(
+        'research_assessment',
+        record.phase === 'pre' ? 'แบบประเมินที่ 2 (Pre-test)' : 'แบบประเมินที่ 2 (Post-test)'
+      );
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSaveAssessment3 = useCallback(
+    (result: Assessment3Result) => {
+      let dayInfoToSync: ChallengeDayInfo | null = null;
+      const next = commitLocalState((prev) => {
+        const auto = applyAuto21DayProgress(prev, 'ทำแบบประเมินที่ 3 หลังใช้นวัตกรรม');
+        dayInfoToSync = auto.recordedDayInfo;
+        return {
+          ...prev,
+          points: prev.points + 20,
+          assessment3: result,
+          challenge21: auto.nextChallenge21,
+        };
+      });
+
+      soundEngine.playChime(next.soundEnabled);
+      showToast('🌟', 'บันทึกแบบประเมินที่ 3 หลังใช้นวัตกรรมแล้ว (+20 คะแนน)');
+
+      void syncCloudSafe(async (uid) => {
+        await ensureCloudUserProfile(uid, next);
+        await saveAssessmentToCloud(uid, 'a3_post', {
+          kind: 'a3_post',
+          answers: result.answers,
+          total: result.total,
+          average: result.mean,
+          timestamp: result.timestamp,
+        });
+        if (dayInfoToSync) await saveChallengeDayToCloud(uid, dayInfoToSync);
+      });
+      void trackActivityEvent('research_assessment', 'แบบประเมินที่ 3 (Post-test)');
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleCopySummary = useCallback(
+    async (type: 'mood' | 'assessment' | 'assessment2' | 'assessment3' | 'all') => {
+      const txt = buildLineSummary(appStateRef.current, type);
+      await copyToClipboardSafe(txt);
+      showToast('📋', 'คัดลอกสรุปผลเรียบร้อย! นำไปวางส่งในแชต LINE ได้เลย');
+    },
+    [showToast]
+  );
+
+  const handleSavePreferredMethod = useCallback(
+    (method: string, note: string) => {
+      const firstAnswer = !appStateRef.current.preferredMethod;
+      const next = commitLocalState((prev) => ({
+        ...prev,
+        points: prev.points + (firstAnswer ? 10 : 0),
+        preferredMethod: method,
+        preferredMethodNote: note,
+      }));
+      soundEngine.playChime(next.soundEnabled);
+      showToast(
+        '⭐',
+        firstAnswer
+          ? 'บันทึกวิธีผ่อนคลายที่ชอบมากที่สุดแล้ว (+10 คะแนนพลังใจ)'
+          : 'อัปเดตวิธีผ่อนคลายที่ชอบมากที่สุดเรียบร้อยแล้ว'
+      );
+      void syncCloudSafe((uid) => ensureCloudUserProfile(uid, next));
+      void trackActivityEvent('preferred_method', `วิธีที่ชอบ: ${method}`);
+    },
+    [commitLocalState, showToast, syncCloudSafe]
+  );
+
+  const handleSeedDemoData = useCallback(() => {
+    const sampleKeys: MoodKey[] = [
+      'happy',
+      'relaxed',
+      'stressed',
+      'neutral',
+      'cheerful',
+      'exhausted',
+      'happy',
+    ];
+    const sampleNotes = [
+      'ผ่านการสอบ OSCE ไปได้ด้วยดี!',
+      'พักผ่อนและฟังเพลงคลายเครียด',
+      'ขึ้นวอร์ดเช้า เคสค่อนข้างเยอะ',
+      'วันสบาย ๆ อ่านทบทวนบทเรียน',
+      'เพื่อนร่วมกลุ่มช่วยเหลือกันน่ารักมาก',
+      'ทำแผนการพยาบาลจนดึก แต่อดทนสำเร็จ',
+      'ขอบคุณตัวเองที่ตั้งใจทุกวัน',
+    ];
+
+    const demoEntries: MoodEntry[] = sampleKeys.map((k, idx) => {
+      const d = new Date();
+      d.setDate(d.getDate() - (6 - idx));
+      const info = MOOD_META[k];
+      return {
+        id: `demo_${d.getTime()}_${idx}`,
+        moodKey: k,
+        emoji: info.emoji,
+        label: info.label,
+        score: info.score,
+        tags: ['🏥 ขึ้นวอร์ด / ฝึกปฏิบัติ'],
+        note: sampleNotes[idx],
+        timestamp: d.getTime(),
+      };
+    });
+
+    const next = commitLocalState((prev) => ({
+      ...prev,
+      moodHistory: [...demoEntries, ...prev.moodHistory].sort(
+        (a, b) => b.timestamp - a.timestamp
+      ),
+      points: prev.points + 45,
+      healingActivities: prev.healingActivities + 3,
+    }));
+
+    showToast('✨', 'เติมข้อมูลตัวอย่าง 7 วันเรียบร้อยแล้ว');
+    void syncCloudSafe(async (uid) => {
+      await ensureCloudUserProfile(uid, next);
+      await Promise.all(demoEntries.map((e) => addMoodToCloud(uid, e)));
+    });
+  }, [commitLocalState, showToast, syncCloudSafe]);
+
+  const handleConfirmClearAllData = useCallback(() => {
+    const next = commitLocalState((prev) => {
+      const fresh = createDefaultState();
+      return {
+        ...fresh,
+        student: { ...prev.student },
+        soundEnabled: prev.soundEnabled,
+      };
+    });
+    setCurrentView('home');
+    showToast('🗑️', 'ล้างข้อมูลในบัญชีนี้เรียบร้อยแล้ว');
+    void syncCloudSafe(async (uid) => {
+      await clearCloudUserData(uid);
+      await ensureCloudUserProfile(uid, next);
+    });
+  }, [commitLocalState, showToast, syncCloudSafe]);
+
+  // --- AUTH MODAL HANDLERS ---
+  const mapFirebaseAuthError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    switch (code) {
+      case 'auth/operation-not-allowed':
+      case 'auth/admin-restricted-operation':
+        return '__OPERATION_NOT_ALLOWED__';
+      case 'auth/email-already-in-use':
+        return 'อีเมลนี้เคยสมัครสมาชิกไว้แล้ว กรุณาเปลี่ยนไปแท็บ “เข้าสู่ระบบ” หรือกด “ลืมรหัสผ่าน?” ค่ะ';
+      case 'auth/invalid-email':
+        return 'รูปแบบอีเมลไม่ถูกต้อง กรุณาตรวจสอบอีกครั้งค่ะ';
+      case 'auth/weak-password':
+        return 'รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษรค่ะ';
+      case 'auth/user-not-found':
+      case 'auth/wrong-password':
+      case 'auth/invalid-credential':
+        return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง (หากยังไม่เคยสมัครบนระบบคลาวด์ ให้เลือกแท็บ “สมัครสมาชิกใหม่” ค่ะ)';
+      case 'auth/too-many-requests':
+        return 'มีการลองมากเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้งค่ะ';
+      case 'auth/network-request-failed':
+        return 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่ค่ะ';
+      default:
+        return 'ไม่สามารถดำเนินการเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้งค่ะ';
+    }
+  };
+
+  const handleSubmitEmailAuth = useCallback(
+    async ({
+      mode,
+      email,
+      username,
+      password,
+      pdpaAccepted,
+    }: {
+      mode: 'login' | 'register' | 'edit';
+      email: string;
+      username?: string;
+      password: string;
+      pdpaAccepted: boolean;
+    }): Promise<string | null> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail) return 'กรุณากรอกอีเมลวิทยาลัย @bcn.ac.th ของคุณค่ะ';
+      if (!isBcnCollegeEmail(cleanEmail)) {
+        return 'กรุณาใช้อีเมลของวิทยาลัย (@bcn.ac.th) เท่านั้นค่ะ';
+      }
+
+      const accounts = loadLocalAccounts();
+      const key = cleanEmail;
+      const cleanUsername = (username || '').trim();
+      const handleName = cleanUsername || cleanEmail.split('@')[0] || DEFAULT_STUDENT_NAME;
+
+      if (mode === 'login') {
+        if (!password || password.length < 6) {
+          return 'กรุณากรอกรหัสผ่านอย่างน้อย 6 ตัวอักษรค่ะ';
+        }
+        try {
+          const fbUser = await loginWithEmailFirebase(cleanEmail, password);
+          await syncWithFirebaseUser(fbUser);
+          setAuthModalOpen(false);
+          showToast(
+            '☁️',
+            `ยินดีต้อนรับกลับมาค่ะ ${appStateRef.current.student.name || handleName}`
+          );
+          return null;
+        } catch (err) {
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: unknown }).code || '')
+              : '';
+          if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+            const foundLocal = accounts[key];
+            if (foundLocal && foundLocal.appState?.student?.authProvider !== 'email') {
+              const pwdHash = await hashPasswordText(password);
+              if (!foundLocal.passwordHash || foundLocal.passwordHash === pwdHash) {
+                const migratedSeed: AppState = mergeRicherState(
+                  foundLocal.appState,
+                  appStateRef.current.student.loggedIn ? null : appStateRef.current
+                );
+                migratedSeed.student.loggedIn = true;
+                migratedSeed.student.username = cleanEmail;
+                migratedSeed.student.name = handleName;
+                migratedSeed.student.studentId = '';
+                migratedSeed.student.year = '';
+                migratedSeed.student.ward = '';
+                migratedSeed.student.authProvider = 'email';
+                if (pdpaAccepted && !migratedSeed.pdpaConsent.accepted) {
+                  migratedSeed.pdpaConsent = {
+                    accepted: true,
+                    acceptedAt: Date.now(),
+                    version: '1.0',
+                  };
+                }
+                pendingProfileSeedRef.current = { email: key, state: migratedSeed };
+                try {
+                  const { user: migratedUser } = await registerWithEmailFirebase(
+                    cleanEmail,
+                    password,
+                    handleName
+                  );
+                  await syncWithFirebaseUser(migratedUser);
+                  setAuthModalOpen(false);
+                  showToast('☁️', 'อัปเกรดบัญชีและซิงค์ข้อมูลขึ้นคลาวด์แล้ว ใช้ได้ทุกเครื่องค่ะ!');
+                  return null;
+                } catch (migErr) {
+                  pendingProfileSeedRef.current = null;
+                  return mapFirebaseAuthError(migErr);
+                }
+              }
+            }
+          }
+          return mapFirebaseAuthError(err);
+        }
+      }
+
+      if (mode === 'register') {
+        if (!cleanUsername || cleanUsername.length < 3) {
+          return 'กรุณากรอกชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษรค่ะ';
+        }
+        if (cleanUsername.length > 40) {
+          return 'ชื่อผู้ใช้งาน (Username) ต้องไม่เกิน 40 ตัวอักษรค่ะ';
+        }
+        if (!password || password.length < 6) {
+          return 'กรุณาตั้งรหัสผ่านอย่างน้อย 6 ตัวอักษรค่ะ';
+        }
+        if (!pdpaAccepted) {
+          return 'กรุณาติ๊กยืนยันรับทราบเจตจำนงจริยธรรมการวิจัยและการเก็บข้อมูลเป็นความลับก่อนสมัครสมาชิกค่ะ';
+        }
+        if (accounts[key]) {
+          return 'อีเมลนี้ถูกใช้สมัครไปแล้ว ไม่สามารถสมัครซ้ำได้ กรุณาเข้าสู่ระบบแทนค่ะ';
+        }
+        const duplicateUsername = Object.values(accounts).some(
+          (acc) =>
+            acc.appState?.student?.name?.trim().toLowerCase() ===
+            cleanUsername.toLowerCase()
+        );
+        if (duplicateUsername) {
+          return 'ชื่อผู้ใช้งาน (Username) นี้ถูกใช้ไปแล้ว ไม่สามารถสมัครซ้ำได้ กรุณาตั้งชื่อผู้ใช้งานใหม่ค่ะ';
+        }
+
+        const freshOrCurrent = hasMeaningfulProgress(appStateRef.current)
+          ? { ...appStateRef.current }
+          : createDefaultState();
+
+        const nextState: AppState = {
+          ...freshOrCurrent,
+          pdpaConsent: {
+            accepted: true,
+            acceptedAt: Date.now(),
+            version: '1.0',
+          },
+          student: {
+            loggedIn: true,
+            username: cleanEmail,
+            name: handleName,
+            studentId: '',
+            year: '',
+            ward: '',
+            uid: '',
+            authProvider: 'email',
+            emailVerified: false,
+          },
+        };
+        pendingProfileSeedRef.current = { email: key, state: nextState };
+
+        try {
+          const { user: fbUser } = await registerWithEmailFirebase(
+            cleanEmail,
+            password,
+            handleName
+          );
+          nextState.student.uid = fbUser.uid;
+          nextState.student.username = fbUser.email || cleanEmail;
+          nextState.student.emailVerified = Boolean(fbUser.emailVerified);
+
+          accounts[key] = {
+            username: nextState.student.username,
+            uid: fbUser.uid,
+            passwordHash: '',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            appState: nextState,
+          };
+          saveLocalAccounts(accounts);
+          appStateRef.current = nextState;
+          setAppState(nextState);
+          persistLocalState(nextState);
+
+          await syncWithFirebaseUser(fbUser);
+          setAuthModalOpen(false);
+          showToast('✨', `สมัครสมาชิกสำเร็จ! ยินดีต้อนรับ ${handleName}`);
+          return null;
+        } catch (err) {
+          pendingProfileSeedRef.current = null;
+          if (
+            typeof err === 'object' &&
+            err !== null &&
+            'code' in err &&
+            String((err as { code?: unknown }).code) === 'auth/email-already-in-use'
+          ) {
+            return 'อีเมล/ชื่อผู้ใช้งานนี้ถูกใช้สมัครไปแล้ว ไม่สามารถสมัครซ้ำได้ กรุณาเปลี่ยนไปแท็บ “เข้าสู่ระบบ” ค่ะ';
+          }
+          return mapFirebaseAuthError(err);
+        }
+      }
+
+      // Migrate local-only logged-in user to cloud
+      const curStudent = appStateRef.current.student;
+      if (curStudent.authProvider === 'local') {
+        if (!password || password.length < 6) {
+          return 'กรุณากรอกรหัสผ่านอย่างน้อย 6 ตัวอักษรเพื่อเชื่อมบัญชีขึ้นคลาวด์ค่ะ';
+        }
+        const upgradedSeed: AppState = {
+          ...appStateRef.current,
+          pdpaConsent: pdpaAccepted
+            ? {
+                accepted: true,
+                acceptedAt: appStateRef.current.pdpaConsent.acceptedAt || Date.now(),
+                version: '1.0',
+              }
+            : appStateRef.current.pdpaConsent,
+          student: {
+            ...appStateRef.current.student,
+            loggedIn: true,
+            username: cleanEmail,
+            name: handleName,
+            studentId: '',
+            year: '',
+            ward: '',
+            authProvider: 'email',
+          },
+        };
+        pendingProfileSeedRef.current = { email: key, state: upgradedSeed };
+        try {
+          let fbUser: FirebaseUser;
+          try {
+            const res = await registerWithEmailFirebase(cleanEmail, password, handleName);
+            fbUser = res.user;
+          } catch (regErr) {
+            const code =
+              typeof regErr === 'object' && regErr !== null && 'code' in regErr
+                ? String((regErr as { code?: unknown }).code || '')
+                : '';
+            if (code === 'auth/email-already-in-use') {
+              fbUser = await loginWithEmailFirebase(cleanEmail, password);
+            } else {
+              throw regErr;
+            }
+          }
+
+          await syncWithFirebaseUser(fbUser);
+          setAuthModalOpen(false);
+          showToast('☁️', `อัปเกรดบัญชี ${handleName} และซิงค์ขึ้นคลาวด์สำเร็จ!`);
+          return null;
+        } catch (err) {
+          pendingProfileSeedRef.current = null;
+          return mapFirebaseAuthError(err);
+        }
+      }
+
+      setAuthModalOpen(false);
+      return null;
+    },
+    [showToast, syncWithFirebaseUser]
+  );
+
+  const handleResendVerification = useCallback(async (): Promise<string | null> => {
+    try {
+      await resendVerificationEmail();
+      showToast('📨', 'ส่งลิงก์ยืนยันไปยังอีเมลของคุณแล้ว');
+      return null;
+    } catch (err) {
+      return mapFirebaseAuthError(err);
+    }
+  }, [showToast]);
+
+  const handleRefreshVerification = useCallback(async (): Promise<string | null> => {
+    try {
+      const updatedUser = await reloadCurrentFirebaseUser();
+      if (!updatedUser) return 'ไม่พบข้อมูลผู้ใช้ที่กำลังเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่อีกครั้งค่ะ';
+      await syncWithFirebaseUser(updatedUser);
+      if (updatedUser.emailVerified) {
+        setAuthModalOpen(false);
+        showToast('☁️', 'ยืนยันอีเมลสำเร็จ! ตอนนี้ล็อกอินใช้อีเมลนี้ได้ทุกเครื่องแล้ว');
+        return null;
+      }
+      return 'ระบบยังไม่พบการยืนยันอีเมล กรุณาเปิดอีเมลแล้วคลิกลิงก์ยืนยันให้เรียบร้อยก่อนกดปุ่มนี้อีกครั้งค่ะ';
+    } catch (err) {
+      return mapFirebaseAuthError(err);
+    }
+  }, [showToast, syncWithFirebaseUser]);
+
+  const handleSendPasswordReset = useCallback(
+    async (email: string): Promise<string | null> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail) return 'กรุณากรอกอีเมลวิทยาลัย @bcn.ac.th ของคุณค่ะ';
+      if (!isBcnCollegeEmail(cleanEmail)) {
+        return 'กรุณาใช้อีเมลของวิทยาลัย (@bcn.ac.th) เท่านั้นค่ะ';
+      }
+      try {
+        await sendPasswordResetFirebase(cleanEmail);
+        showToast('📬', `ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${cleanEmail} แล้ว`);
+        return null;
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        if (code === 'auth/user-not-found') {
+          const localAccounts = loadLocalAccounts();
+          const foundLocal = localAccounts[cleanEmail];
+          if (foundLocal && foundLocal.appState?.student?.authProvider !== 'email') {
+            return 'บัญชีนี้เคยบันทึกไว้เฉพาะในเครื่องเดิมก่อนเชื่อมต่อระบบคลาวด์ กรุณาไปที่แท็บ “เข้าสู่ระบบ” หรือ “สมัครสมาชิกใหม่” เพื่อตั้งรหัสผ่านและเชื่อมขึ้นคลาวด์ค่ะ';
+          }
+          return 'ไม่พบบัญชีอีเมล @bcn.ac.th นี้ในระบบคลาวด์ กรุณาตรวจสอบตัวสะกดหรือเลือกแท็บ “สมัครสมาชิกใหม่” ค่ะ';
+        }
+        return mapFirebaseAuthError(err);
+      }
+    },
+    [showToast]
+  );
+
+  const clearResetUrlParams = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('mode');
+    url.searchParams.delete('oobCode');
+    url.searchParams.delete('apiKey');
+    url.searchParams.delete('continueUrl');
+    url.searchParams.delete('lang');
+    window.history.replaceState({}, '', url.toString());
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const urlMode = params.get('mode');
+    const oobCode = params.get('oobCode');
+    if (urlMode === 'resetPassword' && oobCode) {
+      setResetOobCode(oobCode);
+      setResetVerifyError(null);
+      setResetFormError(null);
+      setResetAccountEmail('');
+      void verifyPasswordResetCodeFirebase(oobCode)
+        .then((verifiedEmail) => {
+          setResetAccountEmail(verifiedEmail);
+        })
+        .catch(() => {
+          setResetVerifyError(
+            'ลิงก์ตั้งรหัสผ่านใหม่หมดอายุหรือถูกใช้งานไปแล้ว กรุณากด “ลืมรหัสผ่าน?” เพื่อขอลิงก์ใหม่อีกครั้งค่ะ'
+          );
+        });
+    }
+  }, []);
+
+  const handleCloseResetDialog = useCallback(() => {
+    setResetOobCode('');
+    setResetAccountEmail('');
+    setResetVerifyError(null);
+    setResetFormError(null);
+    setResetNewPassword('');
+    setResetConfirmPassword('');
+    clearResetUrlParams();
+  }, [clearResetUrlParams]);
+
+  const handleConfirmResetPassword = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setResetFormError(null);
+      if (resetNewPassword.length < 6) {
+        setResetFormError('กรุณาตั้งรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษรค่ะ');
+        return;
+      }
+      if (resetNewPassword !== resetConfirmPassword) {
+        setResetFormError('รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน กรุณาตรวจสอบอีกครั้งค่ะ');
+        return;
+      }
+      setResetBusy(true);
+      try {
+        await confirmPasswordResetFirebase(resetOobCode, resetNewPassword);
+        handleCloseResetDialog();
+        showToast('🔐', 'ตั้งรหัสผ่านใหม่สำเร็จ! เข้าสู่ระบบด้วยรหัสผ่านใหม่ได้เลยค่ะ');
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        if (code === 'auth/weak-password') {
+          setResetFormError('รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษรค่ะ');
+        } else if (code === 'auth/expired-action-code' || code === 'auth/invalid-action-code') {
+          setResetVerifyError(
+            'ลิงก์ตั้งรหัสผ่านใหม่หมดอายุหรือถูกใช้งานไปแล้ว กรุณากด “ลืมรหัสผ่าน?” เพื่อขอลิงก์ใหม่อีกครั้งค่ะ'
+          );
+        } else {
+          setResetFormError('ไม่สามารถบันทึกรหัสผ่านใหม่ได้ กรุณาลองขอลิงก์ใหม่อีกครั้งค่ะ');
+        }
+      } finally {
+        setResetBusy(false);
+      }
+    },
+    [handleCloseResetDialog, resetConfirmPassword, resetNewPassword, resetOobCode, showToast]
+  );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      if (auth.currentUser) await signOutFirebase();
+    } catch {
+      // Ignore Firebase signout error
+    }
+    clearSessionMarker();
+    clearLocalCurrentState();
+    try {
+      window.sessionStorage.removeItem(GUEST_ENTRY_SESSION_KEY);
+    } catch {
+      // Ignore
+    }
+    setGuestEntryDate('');
+    const fresh = createDefaultState();
+    appStateRef.current = fresh;
+    setAppState(fresh);
+    setCurrentView('home');
+    setAuthModalOpen(false);
+    setSyncStatus('saved');
+    setSyncMessage('💾 ล็อกเอาต์และบันทึกในเครื่องพร้อมใช้งาน');
+    showToast('👋', 'ออกจากระบบเรียบร้อยแล้ว');
+  }, [showToast]);
+
+  useEffect(() => {
+    const syncDay = () => {
+      const nextKey = getLocalDateKey();
+      setCurrentDayKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const timer = window.setInterval(syncDay, 60000);
+    window.addEventListener('focus', syncDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncDay);
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncAdminRoute = () => {
+      setIsAdminRoute(isAdminBackofficeUrl());
+    };
+    window.addEventListener('popstate', syncAdminRoute);
+    window.addEventListener('hashchange', syncAdminRoute);
+    return () => {
+      window.removeEventListener('popstate', syncAdminRoute);
+      window.removeEventListener('hashchange', syncAdminRoute);
+    };
+  }, []);
+
+  const handleExitAdmin = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('page');
+      url.searchParams.delete('admin');
+      const lowerPath = url.pathname.toLowerCase();
+      if (
+        lowerPath === '/admin' ||
+        lowerPath === '/admin/' ||
+        lowerPath === '/admin-portal' ||
+        lowerPath === '/admin-portal/' ||
+        lowerPath === '/admin-sheets' ||
+        lowerPath === '/admin-sheets/'
+      ) {
+        url.pathname = '/';
+      }
+      if (
+        url.hash.toLowerCase().startsWith('#/admin') ||
+        url.hash.toLowerCase() === '#admin'
+      ) {
+        url.hash = '';
+      }
+      window.history.replaceState({}, '', url.toString());
+    }
+    setIsAdminRoute(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const isGuestActiveToday = guestEntryDate === currentDayKey;
+  const isEntryAuthLocked =
+    !appState.student.loggedIn && !isGuestActiveToday;
+  const isDailyPreTestLocked =
+    !isEntryAuthLocked &&
+    appState.dailyPreTestDateKey !== currentDayKey;
+  const gateStage: 'entry' | 'pretest' | null = isEntryAuthLocked
+    ? 'entry'
+    : isDailyPreTestLocked
+      ? 'pretest'
+      : null;
+
+  useEffect(() => {
+    if (!isAdminRoute && gateStage === null && !initialPageTrackedRef.current) {
+      initialPageTrackedRef.current = true;
+      void trackActivityEvent('page_view', VIEW_PAGE_LABELS[currentView] || currentView);
+    }
+  }, [currentView, gateStage, isAdminRoute]);
+
+  if (isAdminRoute) {
+    return (
+      <>
+        <AdminSheetsView
+          onExitAdmin={handleExitAdmin}
+          onToast={showToast}
+        />
+        <Toast
+          visible={toastState.visible}
+          emoji={toastState.emoji}
+          text={toastState.text}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="bg-pastel-canvas text-ink min-h-screen w-full max-w-full min-w-0 overflow-x-hidden flex flex-col">
+      <HeaderNav
+        currentView={currentView}
+        onNavigate={navigate}
+        student={appState.student}
+        points={appState.points}
+        soundEnabled={appState.soundEnabled}
+        syncStatus={syncStatus}
+        syncMessage={syncMessage}
+        gateStage={gateStage}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onToggleSound={handleToggleSound}
+      />
+
+      <main
+        className={`max-w-6xl w-full min-w-0 overflow-x-hidden mx-auto px-3 sm:px-4 pt-5 flex-1 ${
+          gateStage !== null ? 'pb-10 lg:pb-12' : 'pb-24 lg:pb-12'
+        }`}
+      >
+        {gateStage === 'entry' ? (
+          <EntryAuthGate
+            pdpaAccepted={appState.pdpaConsent.accepted}
+            onSubmitEmailAuth={handleSubmitEmailAuth}
+            onSendPasswordReset={handleSendPasswordReset}
+            onContinueAsGuest={handleContinueAsGuest}
+          />
+        ) : gateStage === 'pretest' ? (
+          <StressPreTestGate
+            lockedMode
+            activityTitle="Buddy Heal Jai (บัดดี้ฮีลใจ)"
+            initialNeeds={appState.userNeeds}
+            isLoggedIn={appState.student.loggedIn}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onSavePreStress={(score, safety, answers, needs) =>
+              handleSavePrePostStress('pre', score, safety, answers, needs)
+            }
+            onToast={showToast}
+          />
+        ) : (
+          <>
+            {currentView === 'home' && (
+              <HomeView
+                state={appState}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onAddPoints={handleAddPoints}
+              />
+            )}
+
+            {currentView === 'mood' && (
+              <MoodView
+                state={appState}
+                onSavePreStress={(score, safety, answers, needs) =>
+                  handleSavePrePostStress('pre', score, safety, answers, needs)
+                }
+                onSaveMood={handleSaveMood}
+                onSaveResearchAssessment={handleSaveResearchAssessment}
+                onNavigate={navigate}
+                onCopySummary={(t) => void handleCopySummary(t)}
+                onToast={showToast}
+              />
+            )}
+
+            {currentView === 'mindquest' && (
+              <MindQuestView
+                state={appState}
+                onSavePreStress={(score, safety, answers, needs) =>
+                  handleSavePrePostStress('pre', score, safety, answers, needs)
+                }
+                onNavigate={navigate}
+                onCompleteMqGame={handleCompleteMqGame}
+                onIncrementPuthoCycle={handleIncrementPuthoCycle}
+                onResetPuthoCount={handleResetPuthoCount}
+                onResetMindQuest={handleResetMindQuest}
+                onSelect21Day={handleSelect21Day}
+                onComplete21Day={handleComplete21Day}
+                onSkip21Day={handleSkip21Day}
+                onResetMonthly21Day={() => void handleResetMonthly21Day()}
+                onCopySummary={(t) => void handleCopySummary(t)}
+                onToast={showToast}
+              />
+            )}
+
+            {currentView === 'games' && (
+              <GamesView
+                state={appState}
+                onSavePreStress={(score, safety, answers, needs) =>
+                  handleSavePrePostStress('pre', score, safety, answers, needs)
+                }
+                onNavigate={navigate}
+                onGameReward={handleGameReward}
+                onToast={showToast}
+              />
+            )}
+
+            {currentView === 'healing' && (
+              <HealingView
+                state={appState}
+                onSavePreStress={(score, safety, answers, needs) =>
+                  handleSavePrePostStress('pre', score, safety, answers, needs)
+                }
+                onNavigate={navigate}
+                onRecordHealingActivity={handleRecordHealingActivity}
+                onSaveFavoriteAffirmation={handleSaveFavoriteAffirmation}
+                onSaveJournalEntry={handleSaveJournalEntry}
+                onDeleteJournalEntry={handleDeleteJournalEntry}
+                onToast={showToast}
+              />
+            )}
+
+            {currentView === 'assessment' && (
+              <AssessmentView
+                state={appState}
+                onSavePrePostStress={handleSavePrePostStress}
+                onSaveReferral={handleSaveReferral}
+                onSaveAssessment2={handleSaveAssessment2}
+                onSaveAssessment3={handleSaveAssessment3}
+                onSavePreferredMethod={handleSavePreferredMethod}
+                onNavigate={navigate}
+                onCopySummary={(t) => void handleCopySummary(t)}
+                onToast={showToast}
+              />
+            )}
+
+            {currentView === 'progress' && (
+              <ProgressView
+                state={appState}
+                onCopySummary={(t) => void handleCopySummary(t)}
+                onSeedDemoData={handleSeedDemoData}
+                onConfirmClearAllData={handleConfirmClearAllData}
+                onNavigate={navigate}
+                onSubmitTestFeedback={handleSubmitTestFeedback}
+                onDeleteEntireAccount={handleDeleteEntireAccount}
+                onToast={showToast}
+              />
+            )}
+          </>
+        )}
+
+        <footer className="mt-10 pt-5 border-t border-sky-100 text-center text-xs text-ink-muted space-y-1">
+          <p className="font-display font-semibold text-ink">
+            Buddy Heal Jai (บัดดี้ฮีลใจ) • Mind Quest &amp; 21-Day Wellbeing Challenge
+          </p>
+          <p>
+            พื้นที่ปลอดภัยสำหรับนักศึกษาพยาบาล • หากต้องการความช่วยเหลือเร่งด่วน โทร{' '}
+            <a href="tel:1323" className="text-rose-600 font-bold hover:underline">
+              สายด่วนสุขภาพจิต 1323
+            </a>{' '}
+            (ตลอด 24 ชั่วโมง)
+          </p>
+        </footer>
+      </main>
+
+      <AuthModal
+        open={authModalOpen}
+        canDismiss
+        student={appState.student}
+        pdpaAccepted={appState.pdpaConsent.accepted}
+        onClose={() => setAuthModalOpen(false)}
+        onSubmitEmailAuth={handleSubmitEmailAuth}
+        onResendVerification={handleResendVerification}
+        onRefreshVerification={handleRefreshVerification}
+        onSendPasswordReset={handleSendPasswordReset}
+        onLogout={handleLogout}
+      />
+
+      {resetOobCode && (
+        <div className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-soft border border-sky-100 space-y-4 animate-view">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-display font-semibold text-sky-600">
+                  ตั้งรหัสผ่านใหม่ • @bcn.ac.th
+                </p>
+                <h3 className="font-display font-bold text-lg text-ink">
+                  กำหนดรหัสผ่านใหม่
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseResetDialog}
+                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-ink font-display text-sm shrink-0"
+                aria-label="ปิดหน้าต่างตั้งรหัสผ่านใหม่"
+              >
+                ✕
+              </button>
+            </div>
+
+            {resetVerifyError ? (
+              <div className="space-y-3">
+                <p className="text-xs font-display font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-2xl p-3 leading-relaxed">
+                  {resetVerifyError}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCloseResetDialog}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-sky-500 hover:bg-sky-600 text-white font-display font-semibold text-xs sm:text-sm transition"
+                >
+                  กลับไปหน้าเข้าสู่ระบบ
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleConfirmResetPassword} className="space-y-3">
+                {resetAccountEmail && (
+                  <p className="text-xs text-ink-muted bg-sky-50 border border-sky-100 rounded-2xl px-3.5 py-2.5">
+                    บัญชีอีเมล: <strong className="text-ink">{resetAccountEmail}</strong>
+                  </p>
+                )}
+                <div>
+                  <label className="block text-xs font-display font-semibold text-ink mb-1">
+                    รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร) *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder="กรอกรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษร"
+                    className="w-full min-h-[44px] rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-display font-semibold text-ink mb-1">
+                    ยืนยันรหัสผ่านใหม่อีกครั้ง *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder="กรอกรหัสผ่านใหม่อีกครั้งให้ตรงกัน"
+                    className="w-full min-h-[44px] rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
+                  />
+                </div>
+                {resetFormError && (
+                  <p className="text-xs font-display font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl p-2.5 leading-relaxed">
+                    {resetFormError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={resetBusy}
+                  className="w-full min-h-[46px] px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#60B5FF] to-[#5CC9A7] text-white font-display font-semibold text-xs sm:text-sm shadow-sm disabled:opacity-60"
+                >
+                  {resetBusy ? 'กำลังบันทึกรหัสผ่านใหม่...' : 'บันทึกรหัสผ่านใหม่'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      <Toast
+        visible={toastState.visible}
+        emoji={toastState.emoji}
+        text={toastState.text}
+      />
+    </div>
+  );
+}

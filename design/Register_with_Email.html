@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <title>สมัครสมาชิกด้วยอีเมล — Buddy Heal Jai (บัดดี้ฮีลใจ)</title>
+
+  <!-- Google Fonts: Prompt & Sarabun -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            pastelBlue: { light: '#E0F4FF', DEFAULT: '#60B5FF', dark: '#2E8BC0' },
+            pastelMint: { light: '#E2F8F0', DEFAULT: '#5CC9A7', dark: '#369B7C' },
+            pastelPink: { light: '#FFE8F0', DEFAULT: '#FF8FB1', dark: '#E05A84' },
+            pastelCream: { light: '#FFFDF7', DEFAULT: '#FFF6E5', dark: '#F5E4C3' },
+            ink: { DEFAULT: '#353244', muted: '#69657D' }
+          },
+          fontFamily: {
+            display: ['"Prompt"', 'system-ui', '-apple-system', 'sans-serif'],
+            body: ['"Sarabun"', 'system-ui', '-apple-system', 'sans-serif']
+          },
+          boxShadow: {
+            soft: '0 10px 25px -5px rgba(96, 181, 255, 0.14), 0 6px 12px -6px rgba(53, 50, 68, 0.06)',
+            card: '0 8px 20px rgba(53, 50, 68, 0.05)'
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    :root {
+      --bg-cream: #FFFDF7;
+      --ink: #353244;
+    }
+    html, body {
+      font-family: 'Sarabun', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-cream);
+      color: var(--ink);
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+    h1, h2, h3, h4, .font-display {
+      font-family: 'Prompt', system-ui, -apple-system, sans-serif;
+    }
+    .bg-pastel-canvas {
+      background-image:
+        radial-gradient(circle at 12% 10%, rgba(224, 244, 255, 0.85) 0%, transparent 38%),
+        radial-gradient(circle at 88% 18%, rgba(255, 232, 240, 0.85) 0%, transparent 40%),
+        radial-gradient(circle at 82% 78%, rgba(226, 248, 240, 0.85) 0%, transparent 42%),
+        radial-gradient(circle at 15% 85%, rgba(255, 246, 229, 0.95) 0%, transparent 45%);
+    }
+    @keyframes floatSlow {
+      0%, 100% { transform: translateY(0px) rotate(0deg); }
+      50% { transform: translateY(-7px) rotate(1.5deg); }
+    }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-float { animation: floatSlow 4.2s ease-in-out infinite; }
+    .animate-view { animation: fadeSlideUp 0.28s ease-out; }
+  </style>
+</head>
+<body class="bg-pastel-canvas min-h-screen flex flex-col">
+
+  <!-- Minimal Top Header -->
+  <header class="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-sky-100 shadow-sm">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <a href="../buddy-heal-jai/BuddyHealJai.html" class="flex items-center gap-2.5 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-pastelBlue-dark rounded-2xl">
+        <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-200 via-pink-100 to-emerald-100 flex items-center justify-center shadow-sm border border-white group-hover:scale-105 transition">
+          <svg viewBox="0 0 64 64" class="w-8 h-8" aria-hidden="true">
+            <path d="M22 14 L42 14 L45 22 L19 22 Z" fill="#FFFFFF" stroke="#60B5FF" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M32 15.5 V20.5 M29.5 18 H34.5" stroke="#FF8FB1" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M18 46 C11 46 8 40 11 34 C10 27 16 22 23 23 C26 19 38 19 41 23 C48 22 54 27 53 34 C56 40 53 46 46 46 Z" fill="#FFFFFF" stroke="#60B5FF" stroke-width="2.2"/>
+            <circle cx="26" cy="34" r="2.2" fill="#353244"/>
+            <circle cx="38" cy="34" r="2.2" fill="#353244"/>
+            <circle cx="21.5" cy="37.5" r="2.6" fill="#FFB6C9" opacity="0.75"/>
+            <circle cx="42.5" cy="37.5" r="2.6" fill="#FFB6C9" opacity="0.75"/>
+            <path d="M29 37 Q32 40.5 35 37" fill="none" stroke="#353244" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <span class="font-display font-bold text-sm sm:text-base text-ink tracking-tight block leading-tight">
+            Buddy Heal Jai <span class="text-sky-700 font-semibold text-xs sm:text-sm">(บัดดี้ฮีลใจ)</span>
+          </span>
+          <span class="text-[11px] text-ink-muted block">พื้นที่เล็ก ๆ สำหรับดูแลหัวใจของคุณ • ชาเลนจ์ 21 วัน</span>
+        </div>
+      </a>
+
+      <a href="../buddy-heal-jai/BuddyHealJai.html" class="px-3.5 py-2 rounded-full bg-pastelCream hover:bg-amber-100/80 text-ink border border-amber-200/80 text-xs font-display font-semibold transition flex items-center gap-1.5">
+        <span>←</span>
+        <span>กลับหน้าหลัก</span>
+      </a>
+    </div>
+  </header>
+
+  <!-- Main Auth Content -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-8 sm:py-12 flex items-center justify-center">
+    <div class="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center animate-view">
+
+      <!-- Left Welcoming Column -->
+      <section class="lg:col-span-6 rounded-3xl bg-gradient-to-br from-pastelBlue-light via-pastelCream to-pastelPink-light p-6 sm:p-8 shadow-soft border border-white space-y-6 relative overflow-hidden">
+        <svg class="absolute -top-4 -right-4 w-32 h-32 opacity-45 pointer-events-none" viewBox="0 0 120 120">
+          <circle cx="85" cy="35" r="24" fill="#FFFFFF"/>
+          <circle cx="62" cy="42" r="18" fill="#FFFFFF"/>
+          <circle cx="102" cy="46" r="16" fill="#FFFFFF"/>
+          <path d="M25 85 C25 78 33 78 33 85 C33 78 41 78 41 85 C41 93 33 98 33 98 C33 98 25 93 25 85 Z" fill="#FF8FB1"/>
+        </svg>
+
+        <div class="inline-flex items-center gap-2 bg-white/90 px-3.5 py-1.5 rounded-full text-xs font-display font-semibold text-sky-700 shadow-sm relative z-10">
+          <span>🩺</span>
+          <span>STUDENT WELLBEING ACCOUNT</span>
+        </div>
+
+        <div class="space-y-2 relative z-10">
+          <h1 class="text-2xl sm:text-3xl font-bold text-ink leading-snug">
+            สมัครสมาชิกด้วยอีเมล<br/>
+            <span class="text-sky-700 text-lg sm:text-xl font-display font-semibold">เริ่มต้นภารกิจใจดีกับตัวเองต่อเนื่อง 21 วัน</span>
+          </h1>
+          <p class="text-sm sm:text-base text-ink-muted leading-relaxed">
+            สร้างบัญชีนักศึกษาด้วยอีเมลเพื่อบันทึกเช็กอินอารมณ์ คะแนน Mind Quest และรับเกียรติบัตร A4 เมื่อทำภารกิจครบ 21 วัน
+          </p>
+        </div>
+
+        <!-- Cute Nurse Cloud Mascot -->
+        <div class="flex flex-col sm:flex-row items-center gap-4 bg-white/80 backdrop-blur-sm rounded-2xl p-4 border border-sky-100 shadow-sm relative z-10">
+          <div class="w-24 h-24 rounded-full bg-pastelBlue-light/70 border-2 border-white shadow-sm flex items-center justify-center shrink-0 animate-float">
+            <svg viewBox="0 0 200 200" class="w-20 h-20" aria-hidden="true">
+              <path d="M68 48 L132 48 L140 70 L60 70 Z" fill="#FFFFFF" stroke="#60B5FF" stroke-width="4" stroke-linejoin="round"/>
+              <rect x="96" y="53" width="8" height="13" rx="2" fill="#FF8FB1"/>
+              <rect x="93.5" y="55.5" width="13" height="8" rx="2" fill="#FF8FB1"/>
+              <path d="M52 146 C32 146 24 128 33 111 C28 91 45 73 66 75 C76 62 124 62 134 75 C155 73 172 91 167 111 C176 128 168 146 148 146 Z" fill="#FFFFFF" stroke="#60B5FF" stroke-width="4.5" stroke-linejoin="round"/>
+              <circle cx="80" cy="108" r="6" fill="#353244"/>
+              <circle cx="82" cy="106" r="2" fill="#FFFFFF"/>
+              <circle cx="120" cy="108" r="6" fill="#353244"/>
+              <circle cx="122" cy="106" r="2" fill="#FFFFFF"/>
+              <ellipse cx="66" cy="118" rx="8" ry="5" fill="#FF8FB1" opacity="0.55"/>
+              <ellipse cx="134" cy="118" rx="8" ry="5" fill="#FF8FB1" opacity="0.55"/>
+              <path d="M90 116 Q100 127 110 116" fill="none" stroke="#353244" stroke-width="4" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="text-center sm:text-left space-y-1">
+            <p class="font-display font-bold text-sm text-ink">น้องบัดดี้รออยู่ข้าง ๆ นะ 💙</p>
+            <p class="text-xs sm:text-sm text-ink-muted leading-relaxed">
+              “ไม่ว่าวันนี้เวรจะหนักหรือรายงานจะเยอะ แวะมาพักใจวันละ 3 นาทีก็เก่งมากแล้วค่ะ”
+            </p>
+          </div>
+        </div>
+
+        <!-- Highlights -->
+        <div class="grid grid-cols-3 gap-2.5 pt-1 relative z-10">
+          <div class="bg-white/85 rounded-2xl p-3 text-center border border-sky-100">
+            <div class="text-lg">☁️</div>
+            <div class="text-xs font-display font-semibold text-ink mt-1">จำบัญชีอัตโนมัติ</div>
+          </div>
+          <div class="bg-white/85 rounded-2xl p-3 text-center border border-pink-100">
+            <div class="text-lg">🏅</div>
+            <div class="text-xs font-display font-semibold text-ink mt-1">ต่อยอด 21 วัน</div>
+          </div>
+          <div class="bg-white/85 rounded-2xl p-3 text-center border border-emerald-100">
+            <div class="text-lg">🎓</div>
+            <div class="text-xs font-display font-semibold text-ink mt-1">รับเกียรติบัตร A4</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Email Login / Register Card -->
+      <section class="lg:col-span-6 bg-white rounded-3xl p-6 sm:p-8 shadow-soft border border-sky-100 space-y-5">
+        <div class="space-y-1">
+          <span class="text-xs font-display font-semibold text-sky-800 bg-sky-50 px-2.5 py-0.5 rounded-full">EMAIL REGISTRATION</span>
+          <h2 class="font-display font-bold text-xl sm:text-2xl text-ink">สมัครสมาชิกใหม่ด้วยอีเมล</h2>
+          <p class="text-xs sm:text-sm text-ink-muted">กรอกอีเมล รหัสผ่าน และข้อมูลนักศึกษาเพื่อเริ่มต้นดูแลใจ</p>
+        </div>
+
+        <!-- Mode Switch Tabs -->
+        <div class="grid grid-cols-2 gap-1.5 bg-pastelCream p-1.5 rounded-2xl border border-amber-100">
+          <button type="button" id="tabLogin" onclick="switchMode('login')" class="py-2.5 rounded-xl font-display font-semibold text-xs sm:text-sm text-ink-muted hover:text-ink transition">
+            🔑 เข้าสู่ระบบ
+          </button>
+          <button type="button" id="tabRegister" onclick="switchMode('register')" class="py-2.5 rounded-xl font-display font-semibold text-xs sm:text-sm bg-sky-700 text-white shadow-sm transition">
+            ✨ สมัครสมาชิกใหม่
+          </button>
+        </div>
+
+        <!-- Form -->
+        <form onsubmit="handleEmailAuth(event)" class="space-y-4">
+          <div>
+            <label for="emailInput" class="block text-xs font-display font-semibold text-ink mb-1.5">Email (อีเมลสำหรับเข้าสู่ระบบ) *</label>
+            <input
+              id="emailInput"
+              type="email"
+              required
+              autocomplete="email"
+              placeholder="เช่น nurse.mali@example.com"
+              class="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-4 py-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300 focus:border-sky-300 transition"
+            />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="passwordInput" class="block text-xs font-display font-semibold text-ink">Password (รหัสผ่าน อย่างน้อย 4 ตัวอักษร) *</label>
+            </div>
+            <div class="relative">
+              <input
+                id="passwordInput"
+                type="password"
+                required
+                minlength="4"
+                autocomplete="new-password"
+                placeholder="ตั้งรหัสผ่านของคุณ"
+                class="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-4 py-3 pr-12 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300 focus:border-sky-300 transition"
+              />
+              <button
+                type="button"
+                onclick="togglePasswordVisibility()"
+                id="togglePwdBtn"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-display font-semibold text-ink-muted hover:text-ink px-2 py-1 rounded-lg bg-white/80 border border-slate-200/70"
+              >
+                แสดง
+              </button>
+            </div>
+          </div>
+
+          <!-- Extra Fields for Registration -->
+          <div id="registerFields" class="space-y-3.5 pt-1 border-t border-slate-100">
+            <div>
+              <label for="nameInput" class="block text-xs font-display font-semibold text-ink mb-1.5">ชื่อ–นามสกุล (สำหรับแสดงบนเกียรติบัตร 21 วัน) *</label>
+              <input
+                id="nameInput"
+                type="text"
+                required
+                placeholder="เช่น นางสาวมะลิ ใจดี"
+                class="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-4 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
+              />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="studentIdInput" class="block text-xs font-display font-semibold text-ink mb-1.5">รหัสนักศึกษา</label>
+                <input
+                  id="studentIdInput"
+                  type="text"
+                  placeholder="เช่น 6701xxxx"
+                  class="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-4 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
+                />
+              </div>
+              <div>
+                <label for="yearInput" class="block text-xs font-display font-semibold text-ink mb-1.5">ชั้นปี</label>
+                <select id="yearInput" class="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300">
+                  <option value="ชั้นปีที่ 1">ชั้นปีที่ 1</option>
+                  <option value="ชั้นปีที่ 2" selected>ชั้นปีที่ 2</option>
+                  <option value="ชั้นปีที่ 3">ชั้นปีที่ 3</option>
+                  <option value="ชั้นปีที่ 4">ชั้นปีที่ 4</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="wardInput" class="block text-xs font-display font-semibold text-ink mb-1.5">วอร์ด / กลุ่มฝึกปฏิบัติปัจจุบัน</label>
+              <input
+                id="wardInput"
+                type="text"
+                placeholder="เช่น อายุรกรรมชาย / ศัลยกรรม / ชุมชน"
+                class="w-full rounded-2xl border border-slate-200 bg-pastelCream/50 px-4 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-300"
+              />
+            </div>
+          </div>
+
+          <!-- Feedback Banners -->
+          <p id="authErrorMsg" class="hidden text-xs font-display font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-2xl p-3"></p>
+          <p id="authSuccessMsg" class="hidden text-xs font-display font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-2xl p-3"></p>
+
+          <button
+            type="submit"
+            id="submitBtn"
+            class="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-sky-700 to-teal-700 hover:opacity-95 text-white font-display font-semibold text-sm sm:text-base shadow-md transition transform active:scale-[0.99]"
+          >
+            ✨ สมัครสมาชิกด้วยอีเมล &amp; เริ่มใช้งาน
+          </button>
+        </form>
+
+        <div class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+          <span>ข้อมูลสุขภาพใจเก็บเป็นความลับเฉพาะบัญชีของคุณ</span>
+          <a href="../buddy-heal-jai/BuddyHealJai.html" class="font-display font-semibold text-sky-700 hover:text-sky-800">
+            เข้าใช้งานแบบผู้เยี่ยมชม →
+          </a>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <script>
+    const ACCOUNTS_KEY = 'buddy_heal_jai_accounts_v1';
+    const ACTIVE_ACCOUNT_KEY = 'buddy_heal_jai_active_username_v1';
+    let mode = 'register';
+
+    function switchMode(nextMode) {
+      mode = nextMode;
+      const tabLogin = document.getElementById('tabLogin');
+      const tabReg = document.getElementById('tabRegister');
+      const regFields = document.getElementById('registerFields');
+      const submitBtn = document.getElementById('submitBtn');
+      const nameInput = document.getElementById('nameInput');
+
+      document.getElementById('authErrorMsg').classList.add('hidden');
+      document.getElementById('authSuccessMsg').classList.add('hidden');
+
+      if (mode === 'register') {
+        tabReg.className = 'py-2.5 rounded-xl font-display font-semibold text-xs sm:text-sm bg-sky-700 text-white shadow-sm transition';
+        tabLogin.className = 'py-2.5 rounded-xl font-display font-semibold text-xs sm:text-sm text-ink-muted hover:text-ink transition';
+        regFields.classList.remove('hidden');
+        submitBtn.textContent = '✨ สมัครสมาชิกด้วยอีเมล & เริ่มใช้งาน';
+        nameInput.required = true;
+      } else {
+        tabLogin.className = 'py-2.5 rounded-xl font-display font-semibold text-xs sm:text-sm bg-sky-700 text-white shadow-sm transition';
+        tabReg.className = 'py-2.5 rounded-xl font-display font-semibold text-xs sm:text-sm text-ink-muted hover:text-ink transition';
+        regFields.classList.add('hidden');
+        submitBtn.textContent = '🔑 เข้าสู่ระบบด้วยอีเมล';
+        nameInput.required = false;
+      }
+    }
+
+    function togglePasswordVisibility() {
+      const input = document.getElementById('passwordInput');
+      const btn = document.getElementById('togglePwdBtn');
+      if (input.type === 'password') {
+        input.type = 'text';
+        btn.textContent = 'ซ่อน';
+      } else {
+        input.type = 'password';
+        btn.textContent = 'แสดง';
+      }
+    }
+
+    async function hashPasswordText(pwd) {
+      try {
+        if (window.crypto && window.crypto.subtle) {
+          const enc = new TextEncoder().encode(`bhj_salt_${pwd}`);
+          const buf = await crypto.subtle.digest('SHA-256', enc);
+          return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+      } catch (e) {}
+      return btoa(unescape(encodeURIComponent(pwd)));
+    }
+
+    function showError(msg) {
+      const err = document.getElementById('authErrorMsg');
+      const ok = document.getElementById('authSuccessMsg');
+      ok.classList.add('hidden');
+      err.textContent = msg;
+      err.classList.remove('hidden');
+    }
+
+    function showSuccess(msg) {
+      const err = document.getElementById('authErrorMsg');
+      const ok = document.getElementById('authSuccessMsg');
+      err.classList.add('hidden');
+      ok.textContent = msg;
+      ok.classList.remove('hidden');
+    }
+
+    async function handleEmailAuth(e) {
+      e.preventDefault();
+      const emailRaw = document.getElementById('emailInput').value.trim();
+      const pwd = document.getElementById('passwordInput').value;
+      const fullName = document.getElementById('nameInput').value.trim();
+      const studentId = document.getElementById('studentIdInput').value.trim();
+      const year = document.getElementById('yearInput').value;
+      const ward = document.getElementById('wardInput').value.trim();
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw)) {
+        showError('รูปแบบอีเมลไม่ถูกต้อง กรุณากรอกอีเมลให้ถูกต้อง (เช่น name@example.com)');
+        return;
+      }
+      if (!pwd || pwd.length < 4) {
+        showError('กรุณากรอกรหัสผ่านอย่างน้อย 4 ตัวอักษร');
+        return;
+      }
+
+      const key = emailRaw.toLowerCase();
+      let accounts = {};
+      try {
+        accounts = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '{}');
+      } catch (err) {
+        accounts = {};
+      }
+      const pwdHash = await hashPasswordText(pwd);
+
+      if (mode === 'register') {
+        if (!fullName) {
+          showError('กรุณากรอกชื่อ–นามสกุล (เพื่อแสดงบนเกียรติบัตรครบ 21 วัน)');
+          return;
+        }
+        if (accounts[key]) {
+          showError('อีเมลนี้มีผู้ใช้งานแล้ว กรุณาใช้แท็บ “เข้าสู่ระบบ”');
+          return;
+        }
+        const uid = `local_${key}_${Date.now()}`;
+        accounts[key] = {
+          username: emailRaw,
+          uid,
+          passwordHash: pwdHash,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          appState: {
+            student: { loggedIn: true, username: emailRaw, name: fullName, studentId, year, ward, uid }
+          }
+        };
+        try {
+          localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+          localStorage.setItem(ACTIVE_ACCOUNT_KEY, key);
+        } catch (err) {}
+        showSuccess(`สมัครสมาชิกสำเร็จ ยินดีต้อนรับคุณ ${fullName}`);
+        setTimeout(() => { window.location.href = '../buddy-heal-jai/BuddyHealJai.html'; }, 700);
+        return;
+      }
+
+      const existing = accounts[key];
+      if (!existing) {
+        showError('ไม่พบบัญชีอีเมลนี้ กรุณากดแท็บ “สมัครสมาชิกใหม่” ด้านบนเพื่อสร้างบัญชีครั้งแรกค่ะ');
+        return;
+      }
+      if (existing.passwordHash && existing.passwordHash !== pwdHash) {
+        showError('รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
+        return;
+      }
+      try {
+        localStorage.setItem(ACTIVE_ACCOUNT_KEY, key);
+      } catch (err) {}
+      const displayName = (existing.appState && existing.appState.student && existing.appState.student.name) || emailRaw;
+      showSuccess(`เข้าสู่ระบบสำเร็จ ยินดีต้อนรับกลับ ${displayName}`);
+      setTimeout(() => { window.location.href = '../buddy-heal-jai/BuddyHealJai.html'; }, 700);
+    }
+  </script>
+</body>
+</html>

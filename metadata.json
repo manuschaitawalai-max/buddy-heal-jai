@@ -1,0 +1,8 @@
+{
+  "name": "Buddy Heal Jai (บัดดี้ฮีลใจ) & Mind Quest",
+  "description": "พื้นที่ดูแลหัวใจและส่งเสริมสุขภาพจิตสำหรับนักศึกษาพยาบาล พร้อมกิจกรรม Mind Quest 21 วัน เกมผ่อนคลาย มุมฮีลใจ แบบประเมินความเครียด และระบบหลังบ้านเก็บสถิติลง Google Sheets",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
