@@ -945,18 +945,22 @@ export async function clearChallengeDaysInCloud(uid: string): Promise<void> {
 }
 
 export async function deleteCloudAccountCompletely(uid: string): Promise<void> {
-  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
-  await clearCloudUserData(uid);
   try {
-    await deleteDoc(doc(db, 'users', uid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+    await clearCloudUserData(uid);
+  } catch (err) {
+    console.warn('Failed clearing subcollections:', err);
   }
   try {
-    await deleteUser(auth.currentUser);
-  } catch {
-    // If re-auth is required by Firebase Auth, profile & all Firestore data are already erased; caller signs out.
-    await fbSignOut(auth);
+    await deleteDoc(doc(db, 'users', uid));
+  } catch (err) {
+    console.warn('Failed deleting user doc:', err);
+  }
+  if (auth.currentUser) {
+    try {
+      await deleteUser(auth.currentUser);
+    } catch {
+      await fbSignOut(auth);
+    }
   }
 }
 
