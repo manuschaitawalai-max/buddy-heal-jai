@@ -138,6 +138,21 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
     };
   }, [refreshAllData]);
 
+  function formatAuthOrSheetsError(err: unknown, defaultMsg: string): string {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (raw.includes('popup-closed-by-user')) return '';
+    if (raw.includes('auth/argument-error')) {
+      return 'ระบบกำลังรีเฟรชการเชื่อมต่อสิทธิ์ กรุณากดปุ่มอีกครั้งค่ะ';
+    }
+    if (raw.includes('auth/popup-blocked')) {
+      return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาเปิดอนุญาตป๊อปอัปบนแถบที่อยู่เว็บแล้วลองใหม่อีกครั้งค่ะ';
+    }
+    if (raw.includes('TOKEN_EXPIRED_OR_DENIED:')) {
+      return raw.replace('TOKEN_EXPIRED_OR_DENIED:', 'สิทธิ์ Google Sheets หมดอายุหรือถูกปฏิเสธ: ');
+    }
+    return raw || defaultMsg;
+  }
+
   const handleGoogleAdminSignIn = async () => {
     setErrorBanner(null);
     try {
@@ -150,10 +165,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         onToast('✅', 'เข้าสู่ระบบผู้ดูแลสำเร็จ ดึงข้อมูลจาก Firebase แล้ว');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'ไม่สามารถเข้าสู่ระบบ Google ได้';
-      if (!msg.includes('popup-closed-by-user')) {
-        setErrorBanner(msg);
-      }
+      const formatted = formatAuthOrSheetsError(err, 'ไม่สามารถเข้าสู่ระบบ Google ได้');
+      if (formatted) setErrorBanner(formatted);
     }
   };
 
@@ -164,10 +177,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       setHasSheetsToken(true);
       onToast('📊', 'เชื่อมต่อสิทธิ์ Google Sheets & Google Drive เรียบร้อยแล้ว');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'ไม่สามารถขอสิทธิ์ Google Sheets ได้';
-      if (!msg.includes('popup-closed-by-user')) {
-        setErrorBanner(msg);
-      }
+      const formatted = formatAuthOrSheetsError(err, 'ไม่สามารถขอสิทธิ์ Google Sheets ได้');
+      if (formatted) setErrorBanner(formatted);
     }
   };
 
@@ -253,10 +264,8 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดระหว่างอัปเดต Google Sheets';
-      if (!msg.includes('popup-closed-by-user')) {
-        setErrorBanner(msg.replace('TOKEN_EXPIRED_OR_DENIED:', 'สิทธิ์ Google Sheets หมดอายุหรือถูกปฏิเสธ: '));
-      }
+      const formatted = formatAuthOrSheetsError(err, 'เกิดข้อผิดพลาดระหว่างอัปเดต Google Sheets');
+      if (formatted) setErrorBanner(formatted);
     } finally {
       setSyncingSheets(false);
     }

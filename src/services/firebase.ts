@@ -75,6 +75,7 @@ const defaultFallbackDb: Firestore | null =
 // browserPopupRedirectResolver is passed directly to signInWithPopup when interactive sign-in is triggered.
 export const auth = initializeAuth(app, {
   persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
+  popupRedirectResolver: browserPopupRedirectResolver,
 });
 
 export const WORKSPACE_SHEETS_SCOPES = [
