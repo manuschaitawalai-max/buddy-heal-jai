@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   initializeAuth,
   indexedDBLocalPersistence,
@@ -17,10 +17,12 @@ import {
   signOut as fbSignOut,
   onAuthStateChanged,
   deleteUser,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -71,12 +73,22 @@ import {
 } from '../utils/helpers';
 import { classifyStressTier, STRESS_TIER_META } from '../utils/stressSegmentation';
 
+function createResilientFirestore(targetApp: FirebaseApp, dbId?: string): Firestore {
+  try {
+    return dbId
+      ? initializeFirestore(targetApp, { experimentalAutoDetectLongPolling: true }, dbId)
+      : initializeFirestore(targetApp, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    return dbId ? getFirestore(targetApp, dbId) : getFirestore(targetApp);
+  }
+}
+
 // Primary Firebase App: strictly for regular application users (university email accounts)
 const app = initializeApp(firebaseConfig);
 const USER_NAMED_DB_ID = 'ai-studio-remixremixremixu-624cadad-1cfa-424a-bdb7-859fde40b65e';
 const configuredDbId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || USER_NAMED_DB_ID;
-export const db = getFirestore(app, configuredDbId);
+export const db = createResilientFirestore(app, configuredDbId);
 // Explicitly avoid loading popup/redirect cross-origin iframe at startup so iPhone Safari & Chrome never block cookies for visitors;
 // browserPopupRedirectResolver is passed directly to signInWithPopup when interactive sign-in is triggered.
 export const auth = initializeAuth(app, {
@@ -84,23 +96,48 @@ export const auth = initializeAuth(app, {
   popupRedirectResolver: browserPopupRedirectResolver,
 });
 
-// Isolated Secondary Firebase App: strictly for backoffice / Google Sheets admin portal (/admin)
-const adminApp = initializeApp(firebaseConfig, 'bhj-admin-backoffice');
-export const adminDb = getFirestore(adminApp, configuredDbId);
-const adminDefaultFallbackDb: Firestore | null =
-  configuredDbId !== '(default)' ? getFirestore(adminApp) : null;
-export const adminAuth = initializeAuth(adminApp, {
-  persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
-  popupRedirectResolver: browserPopupRedirectResolver,
-});
+// Lazy-initialized Secondary Firebase App: strictly for backoffice / Google Sheets admin portal (/admin)
+let _adminServices: {
+  adminApp: FirebaseApp;
+  adminDb: Firestore;
+  adminDefaultFallbackDb: Firestore | null;
+  adminAuth: Auth;
+} | null = null;
 
-// Isolated Third Firebase App: strictly for user cross-device Gmail Sync (separate from adminAuth & primary @bcn.ac.th auth)
-const syncApp = initializeApp(firebaseConfig, 'bhj-gmail-sync');
-export const syncDb = getFirestore(syncApp, configuredDbId);
-export const syncAuth = initializeAuth(syncApp, {
-  persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
-  popupRedirectResolver: browserPopupRedirectResolver,
-});
+function getAdminServices() {
+  if (!_adminServices) {
+    const adminApp = initializeApp(firebaseConfig, 'bhj-admin-backoffice');
+    const adminDb = createResilientFirestore(adminApp, configuredDbId);
+    const adminDefaultFallbackDb =
+      configuredDbId !== '(default)' ? createResilientFirestore(adminApp) : null;
+    const adminAuth = initializeAuth(adminApp, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+    _adminServices = { adminApp, adminDb, adminDefaultFallbackDb, adminAuth };
+  }
+  return _adminServices;
+}
+
+// Lazy-initialized Third Firebase App: strictly for legacy linked Gmail Sync (only instantiated if used)
+let _syncServices: {
+  syncApp: FirebaseApp;
+  syncDb: Firestore;
+  syncAuth: Auth;
+} | null = null;
+
+function getSyncServices() {
+  if (!_syncServices) {
+    const syncApp = initializeApp(firebaseConfig, 'bhj-gmail-sync');
+    const syncDb = createResilientFirestore(syncApp, configuredDbId);
+    const syncAuth = initializeAuth(syncApp, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence, inMemoryPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+    _syncServices = { syncApp, syncDb, syncAuth };
+  }
+  return _syncServices;
+}
 
 export const WORKSPACE_SHEETS_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -225,6 +262,7 @@ export function subscribeAuth(callback: (user: User | null) => void): () => void
 
 // Isolated auth listener for /admin portal only
 export function subscribeAdminAuth(callback: (user: User | null) => void): () => void {
+  const { adminAuth } = getAdminServices();
   return onAuthStateChanged(adminAuth, (user) => {
     if (!user) {
       clearWorkspaceSheetsAccessToken();
@@ -234,6 +272,7 @@ export function subscribeAdminAuth(callback: (user: User | null) => void): () =>
 }
 
 export async function signInAdminWithGoogle(): Promise<{ user: User; hasSheetsAccess: boolean }> {
+  const { adminAuth } = getAdminServices();
   const provider = new GoogleAuthProvider();
   WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
   provider.setCustomParameters({ prompt: 'select_account' });
@@ -244,6 +283,7 @@ export async function signInAdminWithGoogle(): Promise<{ user: User; hasSheetsAc
 }
 
 export async function authorizeWorkspaceSheetsAccess(): Promise<string> {
+  const { adminAuth } = getAdminServices();
   const provider = new GoogleAuthProvider();
   WORKSPACE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
   const loginHint = adminAuth.currentUser?.email;
@@ -268,20 +308,10 @@ export async function registerWithEmailFirebase(
 ): Promise<{ user: User; verificationSent: boolean }> {
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   if (displayName.trim()) {
-    try {
-      await updateProfile(cred.user, { displayName: displayName.trim() });
-    } catch {
-      // Non-fatal
-    }
+    void updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
   }
-  let verificationSent = false;
-  try {
-    await sendEmailVerification(cred.user);
-    verificationSent = true;
-  } catch {
-    verificationSent = false;
-  }
-  return { user: cred.user, verificationSent };
+  void sendEmailVerification(cred.user).catch(() => {});
+  return { user: cred.user, verificationSent: true };
 }
 
 export async function loginWithEmailFirebase(email: string, password: string): Promise<User> {
@@ -347,7 +377,8 @@ export async function signOutFirebase(): Promise<void> {
 
 export async function signOutAdminFirebase(): Promise<void> {
   clearWorkspaceSheetsAccessToken();
-  await fbSignOut(adminAuth);
+  if (!_adminServices) return;
+  await fbSignOut(_adminServices.adminAuth);
 }
 
 function clampStr(val: string | undefined | null, maxLen: number): string {
@@ -1183,6 +1214,7 @@ export async function checkIsAuthorizedAdmin(user: User | null): Promise<boolean
     return true;
   }
   try {
+    const { adminDb } = getAdminServices();
     const snap = await getDoc(doc(adminDb, 'adminEmails', toAdminEmailDocId(lower)));
     return snap.exists() && snap.data()?.active === true;
   } catch {
@@ -1201,6 +1233,7 @@ export interface PublicAnalyticsConfig {
 
 export async function loadPublicAnalyticsConfig(): Promise<PublicAnalyticsConfig | null> {
   try {
+    const { adminDb } = getAdminServices();
     const snap = await getDoc(doc(adminDb, 'analyticsConfig', 'public'));
     if (!snap.exists()) return null;
     const d = snap.data();
@@ -1224,6 +1257,7 @@ export async function savePublicAnalyticsConfig(input: {
   spreadsheetUrl: string;
   spreadsheetTitle: string;
 }): Promise<void> {
+  const { adminAuth, adminDb } = getAdminServices();
   if (!adminAuth.currentUser?.email) {
     throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนบันทึกการตั้งค่าค่ะ');
   }
@@ -1251,6 +1285,7 @@ export interface AdminEmailRecord {
 }
 
 export async function listAdminEmailsFromCloud(): Promise<AdminEmailRecord[]> {
+  const { adminDb } = getAdminServices();
   const q = query(collection(adminDb, 'adminEmails'), where('active', '==', true), limit(50));
   const snap = await getDocs(q);
   return snap.docs
@@ -1269,6 +1304,7 @@ export async function listAdminEmailsFromCloud(): Promise<AdminEmailRecord[]> {
 }
 
 export async function addAdminEmailToCloud(email: string): Promise<void> {
+  const { adminAuth, adminDb } = getAdminServices();
   const clean = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || clean.length < 5 || clean.length > 120) {
     throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
@@ -1286,6 +1322,7 @@ export async function addAdminEmailToCloud(email: string): Promise<void> {
 }
 
 export async function removeAdminEmailFromCloud(emailDocId: string): Promise<void> {
+  const { adminDb } = getAdminServices();
   await deleteDoc(doc(adminDb, 'adminEmails', sanitizeDocId(emailDocId)));
 }
 
@@ -1748,6 +1785,78 @@ async function loadAppAccountBackupByContext(
   }
 }
 
+export async function verifyAndLoadAppAccountInCloud(
+  email: string,
+  password: string
+): Promise<
+  | { status: 'ok'; displayName: string; backupState: AppState | null }
+  | { status: 'not_found' }
+  | { status: 'wrong_password' }
+  | { status: 'unavailable' }
+> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isUniversityEmail(cleanEmail)) return { status: 'not_found' };
+
+  const [accountHash, passwordVerifier] = await Promise.all([
+    sha256Hex(`bhj_acct_${cleanEmail}`),
+    sha256Hex(`bhj_pwd_${cleanEmail}:${password}`),
+  ]);
+  const backupKey = await sha256Hex(`bhj_backup_${accountHash}:${passwordVerifier}`);
+  const acctPath = `appAccounts/${accountHash}`;
+
+  let accountSnap;
+  let backupSnap: Awaited<ReturnType<typeof getDoc>> | null = null;
+  try {
+    const [aSnap, bSnap] = await Promise.all([
+      getDoc(doc(db, 'appAccounts', accountHash)),
+      getDoc(doc(db, 'appAccountBackups', backupKey)).catch(() => null),
+    ]);
+    accountSnap = aSnap;
+    backupSnap = bSnap;
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      handleFirestoreError(error, OperationType.GET, acctPath);
+    }
+    return { status: 'unavailable' };
+  }
+
+  if (!accountSnap.exists()) {
+    return { status: 'not_found' };
+  }
+  const d = accountSnap.data();
+  const displayName = String(d.displayName || '').trim();
+  if (displayName.length < 3 || isDefaultPlaceholderName(displayName)) {
+    return { status: 'not_found' };
+  }
+  if (String(d.passwordVerifier || '') !== passwordVerifier) {
+    return { status: 'wrong_password' };
+  }
+
+  const ctx: ActiveAccountBackupContext = { accountHash, backupKey };
+  inMemoryBackupCtx = ctx;
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(BACKUP_SESSION_KEY, JSON.stringify(ctx));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+
+  let backupState: AppState | null = null;
+  if (backupSnap && backupSnap.exists()) {
+    try {
+      const bd = backupSnap.data() as DocumentData;
+      const parsed = JSON.parse(String(bd.stateJson || '{}')) as Partial<AppState>;
+      backupState = mergeWithDefaultState(parsed);
+      backupState.student.name = displayName;
+    } catch {
+      backupState = null;
+    }
+  }
+
+  return { status: 'ok', displayName, backupState };
+}
+
 export async function pushAppAccountBackupToCloud(
   state: AppState,
   credentials?: { email: string; password: string }
@@ -1805,7 +1914,8 @@ export async function pushAppAccountBackupToCloud(
 }
 
 export async function signOutGmailSyncFirebase(): Promise<void> {
-  await fbSignOut(syncAuth).catch(() => {});
+  if (!_syncServices) return;
+  await fbSignOut(_syncServices.syncAuth).catch(() => {});
 }
 
 export async function checkLinkedGmailExistsInCloud(
@@ -1817,7 +1927,7 @@ export async function checkLinkedGmailExistsInCloud(
   }
   const gmailHash = await sha256Hex(`bhj_gmail_${cleanGmail}`);
   try {
-    const snap = await getDoc(doc(syncDb, 'appGmailLinks', gmailHash));
+    const snap = await getDoc(doc(db, 'appGmailLinks', gmailHash));
     if (!snap.exists()) {
       return { exists: false, displayName: '', accountHash: '', googleUid: '' };
     }
@@ -1837,6 +1947,7 @@ export async function linkAndSyncGmailForAppAccount(
   state: AppState,
   preferredGmailHint?: string
 ): Promise<{ linkedGmail: string; lastGmailSyncAt: number; syncedState: AppState }> {
+  const { syncAuth, syncDb } = getSyncServices();
   const cleanBcnEmail = state.student.username.trim().toLowerCase();
   if (!state.student.loggedIn || !isUniversityEmail(cleanBcnEmail)) {
     throw new Error('REQUIRES_BCN_ACCOUNT');
@@ -1948,6 +2059,8 @@ export async function linkAndSyncGmailForAppAccount(
 }
 
 export async function pushAppStateToSyncedGmailCloud(state: AppState): Promise<boolean> {
+  if (!_syncServices) return false;
+  const { syncAuth, syncDb } = _syncServices;
   const googleUser = syncAuth.currentUser;
   const cleanBcnEmail = state.student.username.trim().toLowerCase();
   if (
@@ -2013,6 +2126,7 @@ export async function pushAppStateToSyncedGmailCloud(state: AppState): Promise<b
 export async function signInWithLinkedGmailInCloud(
   preferredGmailHint?: string
 ): Promise<{ state: AppState; gmail: string; displayName: string }> {
+  const { syncAuth, syncDb } = getSyncServices();
   const cleanHint = (preferredGmailHint || '').trim().toLowerCase();
   if (cleanHint) {
     const preCheck = await checkLinkedGmailExistsInCloud(cleanHint);
@@ -2163,6 +2277,7 @@ export async function listRecentAnonStatsEvents(maxRows = 500): Promise<AnonStat
     }
   };
 
+  const { adminDb, adminDefaultFallbackDb } = getAdminServices();
   const [primaryEvents, fallbackEvents] = await Promise.all([
     mapEventsFromDb(adminDb),
     adminDefaultFallbackDb ? mapEventsFromDb(adminDefaultFallbackDb) : Promise.resolve([]),
@@ -2180,6 +2295,7 @@ export async function listRecentAnonStatsEvents(maxRows = 500): Promise<AnonStat
 }
 
 export async function markAnonStatsEventsSynced(eventIds: string[]): Promise<void> {
+  const { adminDb } = getAdminServices();
   const uniqueIds = Array.from(new Set(eventIds)).slice(0, 100);
   await Promise.all(
     uniqueIds.map((id) =>
@@ -2317,6 +2433,7 @@ function tsToMillis(val: unknown): number {
 }
 
 export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackofficeSnapshot> {
+  const { adminAuth, adminDb, adminDefaultFallbackDb } = getAdminServices();
   if (!adminAuth.currentUser) {
     throw new Error('กรุณาเข้าสู่ระบบผู้ดูแลก่อนดึงข้อมูลจาก Firebase ค่ะ');
   }
