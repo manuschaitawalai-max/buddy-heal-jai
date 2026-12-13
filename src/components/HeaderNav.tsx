@@ -13,6 +13,7 @@ interface HeaderNavProps {
   gateStage?: 'entry' | 'pretest' | null;
   onOpenAuth: () => void;
   onToggleSound: () => void;
+  onOpenAdmin?: () => void;
 }
 
 const DESKTOP_NAV: { view: ViewName; label: string }[] = [
@@ -54,6 +55,7 @@ export function HeaderNav({
   gateStage = null,
   onOpenAuth,
   onToggleSound,
+  onOpenAdmin,
 }: HeaderNavProps) {
   const isLocked = gateStage !== null;
   const syncBadgeClass =
@@ -135,6 +137,18 @@ export function HeaderNav({
           )}
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-display font-bold transition flex items-center gap-1.5 whitespace-nowrap shadow-sm hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
+                title="สร้างและอัปเดต Google Sheets สถิติ 7 แท็บ"
+              >
+                <span className="text-sm">📊</span>
+                <span className="font-bold">สร้าง Google Sheets</span>
+              </button>
+            )}
+
             {gateStage !== 'entry' && (
               <button
                 type="button"
@@ -176,6 +190,15 @@ export function HeaderNav({
 
         {!isLocked && (
           <div className="lg:hidden w-full max-w-full border-t border-sky-50 bg-pastelCream/70 px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+            {onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="shrink-0 whitespace-nowrap min-h-[36px] px-3.5 py-1 rounded-xl text-xs font-display font-bold bg-emerald-600 text-white shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+              >
+                📊 สร้าง Google Sheets
+              </button>
+            )}
             {MOBILE_SCROLL_NAV.map((item) => {
               const active = currentView === item.view;
               return (

@@ -1495,7 +1495,7 @@ export async function fetchAllFirebaseBackofficeData(): Promise<FirebaseBackoffi
   }
   const authorized = await checkIsAuthorizedAdmin(auth.currentUser);
   if (!authorized) {
-    throw new Error('บัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลหลังบ้านในระบบ Firebase ค่ะ');
+    throw new Error('บัญชีนี้ยังไม่อยู่ในรายชื่อผู้มีสิทธิ์เข้าถึงข้อมูลสถิติในระบบ Firebase ค่ะ');
   }
 
   const loadUsersFromDb = async (targetDb: Firestore) => {

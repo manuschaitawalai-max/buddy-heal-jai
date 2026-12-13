@@ -27,6 +27,7 @@ interface ProgressViewProps {
   onSubmitTestFeedback: (fb: UserTestFeedback) => void;
   onDeleteEntireAccount: () => Promise<void>;
   onToast: (emoji: string, text: string) => void;
+  onOpenSheets?: () => void;
 }
 
 interface SelfTestResult {
@@ -80,6 +81,7 @@ export function ProgressView({
   onSubmitTestFeedback,
   onDeleteEntireAccount,
   onToast,
+  onOpenSheets,
 }: ProgressViewProps) {
   const [chartPeriod, setChartPeriod] = useState<ChartPeriod>('day');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -512,6 +514,15 @@ export function ProgressView({
           </div>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0 justify-center">
+          {onOpenSheets && (
+            <button
+              type="button"
+              onClick={onOpenSheets}
+              className="px-3.5 py-2 min-h-[40px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-bold text-xs transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>📊 สร้าง Google Sheets สถิติ</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onCopySummary('all')}

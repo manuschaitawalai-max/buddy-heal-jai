@@ -14,6 +14,7 @@ interface EntryAuthGateProps {
   onGoogleSignIn: (pdpaAccepted: boolean) => Promise<string | null>;
   onSendPasswordReset: (email: string) => Promise<string | null>;
   onContinueAsGuest: () => void;
+  onOpenAdmin?: () => void;
 }
 
 const FIREBASE_PROVIDERS_URL =
@@ -25,6 +26,7 @@ export function EntryAuthGate({
   onGoogleSignIn,
   onSendPasswordReset,
   onContinueAsGuest,
+  onOpenAdmin,
 }: EntryAuthGateProps) {
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');

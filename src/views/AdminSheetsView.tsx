@@ -77,7 +77,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   const [config, setConfig] = useState<PublicAnalyticsConfig | null>(null);
   const [sheetInput, setSheetInput] = useState('');
   const [newSheetTitle, setNewSheetTitle] = useState(
-    'Buddy Heal Jai - สถิติหลังบ้านและผู้ใช้งานทั้งหมด'
+    'Buddy Heal Jai - สถิติงานวิจัยและผู้ใช้งานทั้งหมด'
   );
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
@@ -200,7 +200,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
   };
 
   const executeConfirmedSheetAction = async () => {
-    if (!confirmAction || !workbook) return;
+    if (!confirmAction) return;
     const action = confirmAction;
     setConfirmAction(null);
     setSyncingSheets(true);
@@ -356,10 +356,10 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                Buddy Heal Jai • ระบบหลังบ้าน &amp; Google Sheets Analytics
+                Buddy Heal Jai • ระบบ Google Sheets สถิติงานวิจัย (7 แท็บละเอียด)
               </h1>
               <p className="text-xs text-slate-500 truncate">
-                ดึงสถิติสดจาก Firebase Firestore และซิงค์เข้า Google Sheets โดยตรง
+                ดึงสถิติสดจาก Firebase Firestore และสร้าง / ซิงค์เข้า Google Sheets โดยตรง
               </p>
             </div>
           </div>
@@ -403,38 +403,48 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
           </div>
         ) : !authUser ? (
           /* Unauthenticated Admin Login Card */
-          <div className="max-w-lg mx-auto bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5 mt-8">
+          <div className="max-w-lg mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 mt-6 shadow-sm">
             <div className="space-y-2 text-center">
-              <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center mx-auto text-slate-800">
-                <ShieldCheck className="w-6 h-6" />
+              <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto text-emerald-700 shadow-2xs">
+                <FileSpreadsheet className="w-8 h-8" />
               </div>
-              <h2 className="text-lg font-bold text-slate-900">
-                เข้าสู่ระบบหลังบ้านสำหรับผู้ดูแลและทีมวิจัย
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                ระบบจัดการและสร้าง Google Sheets สถิติ
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                กรุณาเข้าสู่ระบบด้วยบัญชี Google (Gmail) ที่ได้รับอนุญาต เพื่อดึงข้อมูลจาก Firebase และสร้าง/อัปเดต Google Sheets จริง
+                เข้าสู่ระบบด้วยบัญชี Google ของท่าน เพื่อเปิดปุ่มสร้าง Google Sheets (7 แท็บข้อมูล) ดึงข้อมูลตรงจาก Firebase เข้า Google Drive ของคุณทันที
               </p>
+            </div>
+
+            <div className="p-4 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-1.5">
+              <p className="font-bold flex items-center gap-1.5 text-emerald-800">
+                <span>📊 ข้อมูลที่จะสร้างใน Google Sheets 7 แท็บ:</span>
+              </p>
+              <ul className="list-disc list-inside space-y-0.5 text-slate-700 pl-1">
+                <li>สถิติภาพรวมผู้ใช้งาน (Gmail, @bcn.ac.th, จำนวนคน, อัตราส่วน)</li>
+                <li>รายชื่อบัญชี และวันเวลายินยอม PDPA</li>
+                <li>ผลคะแนน Pre-test &amp; Post-test พร้อมผลต่าง (Delta)</li>
+                <li>ประวัติเช็กอินอารมณ์ ระดับความสดใส และโน้ต</li>
+                <li>สถิติเกมผ่อนคลาย, Mind Quest, 21-Day Challenge และอุปกรณ์ที่ใช้</li>
+              </ul>
             </div>
 
             <button
               type="button"
               onClick={() => void handleGoogleAdminSignIn()}
-              className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-white hover:bg-slate-50 text-[#1F1F1F] border border-[#747775]/50 font-semibold text-sm transition flex items-center justify-center gap-3"
+              className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-3 shadow-sm hover:shadow active:scale-[0.99] cursor-pointer"
             >
-              <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+              <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
                 <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
                 <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
                 <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
                 <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
               </svg>
-              <span>Sign in with Google</span>
+              <span>เข้าสู่ระบบ Google เพื่อเปิดปุ่มสร้าง Google Sheets</span>
             </button>
 
-            <div className="border-t border-slate-100 pt-4 text-xs text-slate-500 space-y-1">
-              <p className="font-medium text-slate-700">ขอบเขตข้อมูลที่ดึงจากฐานข้อมูล:</p>
-              <p>
-                รายชื่อบัญชี (Username / Gmail), สถานะ PDPA, คะแนน Pre-test &amp; Post-test + ผลต่าง, บันทึกอารมณ์และความสดใส, Mind Quest, 21-Day Challenge, และอุปกรณ์ที่ใช้ (ไม่ดึงเนื้อหาไดอารี่ส่วนตัว)
-              </p>
+            <div className="border-t border-slate-100 pt-3 text-xs text-slate-500 text-center">
+              ผู้ดูแลหลัก: <strong className="text-slate-700">manuschaitawalai@gmail.com</strong>
             </div>
           </div>
         ) : !isAuthorized ? (
@@ -444,7 +454,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <ShieldAlert className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
                 <h2 className="text-base font-bold text-slate-900">
-                  บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบหลังบ้าน
+                  บัญชีนี้ยังไม่อยู่ในรายชื่อผู้มีสิทธิ์เข้าถึง Google Sheets
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   คุณกำลังเข้าสู่ระบบด้วยอีเมล <strong className="text-slate-900">{authUser.email || 'ไม่ระบุ'}</strong>
@@ -472,37 +482,32 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
         ) : (
           /* Authorized Admin Dashboard */
           <>
-            {/* Control & Google Sheets Sync Header Card */}
-            <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            {/* Hero Action Banner: Dedicated Google Sheets Creation & Sync */}
+            <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white rounded-2xl p-6 sm:p-7 shadow-lg space-y-5 border border-slate-700">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1 font-medium text-slate-800">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      ผู้ดูแล: {authUser.email}
-                    </span>
-                    <span>•</span>
-                    <span>
-                      ซิงค์ข้อมูล Firebase ล่าสุด:{' '}
-                      <strong className="text-slate-800 tabular-nums">
-                        {workbook ? formatThaiDateTime(workbook.generatedAt) : 'กำลังโหลด...'}
-                      </strong>
-                    </span>
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    เชื่อมต่อฐานข้อมูล Firebase สำเร็จ • ดึงข้อมูลสร้าง Google Sheets ได้ทันที
                   </div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    เชื่อมต่อและอัปเดตข้อมูลเข้า Google Sheets จริง
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+                    <FileSpreadsheet className="w-6 h-6 text-emerald-400 shrink-0" />
+                    <span>ระบบสร้างและอัปเดต Google Sheets สถิติ 7 แท็บ</span>
                   </h2>
+                  <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
+                    สร้างไฟล์ Google Sheets ลงใน Google Drive ของคุณโดยตรง ดึงสถิติสดจาก Firebase ทั้งหมด: บัญชีผู้ใช้, Gmail, PDPA, คะแนน Pre/Post-test + ผลต่าง, อารมณ์, ความสดใส, และอุปกรณ์ที่ใช้
+                  </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     disabled={loadingData || syncingSheets}
                     onClick={() => void refreshAllData()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-                    <span>ดึงข้อมูลล่าสุดจาก Firebase</span>
+                    <span>รีเฟรชข้อมูล Firebase</span>
                   </button>
 
                   {!hasSheetsToken ? (
@@ -510,75 +515,115 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                       type="button"
                       disabled={syncingSheets}
                       onClick={() => void handleAuthorizeSheets()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-semibold whitespace-nowrap transition"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-sky-400 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap transition shadow-sm"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <CheckCircle2 className="w-4 h-4" />
                       <span>เชื่อมต่อสิทธิ์ Google Sheets</span>
                     </button>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-medium whitespace-nowrap">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>พร้อมอัปเดต Google Sheets</span>
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/20 text-emerald-300 text-xs font-semibold whitespace-nowrap">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>สิทธิ์ Google Sheets พร้อม</span>
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Spreadsheet Actions Bar */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100">
-                <div className="lg:col-span-5 space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700">
-                    สร้างไฟล์ Google Sheets ใหม่ (7 แท็บละเอียด)
-                  </label>
-                  <div className="flex gap-2">
+              {/* Main Action Buttons Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                {/* Card 1: Create New Google Sheet */}
+                <div className="bg-slate-800/95 border-2 border-emerald-500/40 rounded-xl p-5 flex flex-col justify-between gap-3 shadow-sm hover:border-emerald-400 transition">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                        สร้างไฟล์ใหม่ (1-Click)
+                      </span>
+                      <span className="text-[11px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-md font-medium">
+                        7 แท็บข้อมูลครบถ้วน
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300">
+                      ตั้งชื่อไฟล์แล้วกดปุ่มสีเขียวด้านล่าง ระบบจะสร้างไฟล์ Google Sheets ใน Drive ของท่านทันที
+                    </p>
                     <input
                       type="text"
                       value={newSheetTitle}
                       onChange={(e) => setNewSheetTitle(e.target.value)}
                       placeholder="ตั้งชื่อไฟล์ Google Sheets"
-                      className="flex-1 min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                      className="w-full rounded-lg border border-slate-600 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                     />
-                    <button
-                      type="button"
-                      disabled={!workbook || syncingSheets || loadingData}
-                      onClick={() =>
-                        setConfirmAction({
-                          type: 'create',
-                          title: newSheetTitle.trim() || 'Buddy Heal Jai - สถิติหลังบ้าน',
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />
-                      <span>สร้าง Sheet ใหม่</span>
-                    </button>
                   </div>
+
+                  <button
+                    type="button"
+                    disabled={syncingSheets}
+                    onClick={() => {
+                      if (!workbook && !loadingData) {
+                        void refreshAllData();
+                      }
+                      setConfirmAction({
+                        type: 'create',
+                        title: newSheetTitle.trim() || 'Buddy Heal Jai - สถิติงานวิจัยและผู้ใช้งานทั้งหมด',
+                      });
+                    }}
+                    className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 hover:from-emerald-600 hover:via-emerald-700 hover:to-teal-700 text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-[0.99]"
+                  >
+                    <FileSpreadsheet className="w-5 h-5 shrink-0" />
+                    <span>{syncingSheets ? 'กำลังเขียนข้อมูลลงชีท...' : '🟢 กดสร้าง Google Sheets ใหม่ทันที'}</span>
+                  </button>
                 </div>
 
-                <div className="lg:col-span-7 space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700">
-                    ลิงก์ Google Sheets ปัจจุบัน (กดอัปเดตทับด้วยข้อมูลล่าสุดจาก Firebase ได้ตลอดเวลา)
-                  </label>
-                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
-                    <input
-                      type="text"
-                      value={sheetInput}
-                      onChange={(e) => setSheetInput(e.target.value)}
-                      placeholder="วาง URL หรือ Spreadsheet ID ของ Google Sheets..."
-                      className="flex-1 min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300"
-                    />
+                {/* Card 2: Existing Google Sheet Link & Sync */}
+                <div className="bg-slate-800/95 border border-slate-700 rounded-xl p-5 flex flex-col justify-between gap-3">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-sky-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <RefreshCw className="w-4 h-4 text-sky-400" />
+                        อัปเดตไฟล์ Google Sheets เดิม
+                      </span>
+                      {config?.spreadsheetUrl && (
+                        <a
+                          href={config.spreadsheetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] bg-sky-500/20 text-sky-300 hover:text-white px-2 py-0.5 rounded-md font-medium inline-flex items-center gap-1 transition"
+                        >
+                          <span>เปิดดูไฟล์</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-300">
+                      {config?.spreadsheetUrl
+                        ? `ไฟล์ที่เชื่อมไว้: ${config.spreadsheetTitle || 'Buddy Heal Jai Analytics'}`
+                        : 'วางลิงก์ Google Sheets ที่ต้องการอัปเดตทับด้วยข้อมูลล่าสุดจาก Firebase'}
+                    </p>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={sheetInput}
+                        onChange={(e) => setSheetInput(e.target.value)}
+                        placeholder="วาง URL หรือ Spreadsheet ID..."
+                        className="flex-1 min-w-0 rounded-lg border border-slate-600 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                      />
+                      <button
+                        type="button"
+                        disabled={syncingSheets || !sheetInput.trim()}
+                        onClick={() => void handleLinkManualSheet()}
+                        className="px-3 py-2 rounded-lg border border-slate-600 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
+                        title="บันทึกการผูกลิงก์"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline ml-1">ผูกลิงก์</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2">
                     <button
                       type="button"
-                      disabled={syncingSheets || !sheetInput.trim()}
-                      onClick={() => void handleLinkManualSheet()}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
-                    >
-                      <Link2 className="w-3.5 h-3.5" />
-                      <span>บันทึกลิงก์</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!workbook || !linkedSpreadsheetId || syncingSheets || loadingData}
+                      disabled={!linkedSpreadsheetId || syncingSheets}
                       onClick={() =>
                         setConfirmAction({
                           type: 'update',
@@ -587,25 +632,64 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
                             config?.spreadsheetTitle || 'Google Sheets ที่เชื่อมต่อไว้',
                         })
                       }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-50"
+                      className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${syncingSheets ? 'animate-spin' : ''}`} />
-                      <span>{syncingSheets ? 'กำลังอัปเดต...' : 'อัปเดตลง Sheet จริง'}</span>
+                      <RefreshCw className={`w-4 h-4 shrink-0 ${syncingSheets ? 'animate-spin' : ''}`} />
+                      <span>{syncingSheets ? 'กำลังอัปเดต...' : '🔄 อัปเดตข้อมูลเข้า Google Sheets นี้'}</span>
                     </button>
+
                     {config?.spreadsheetUrl && (
                       <a
                         href={config.spreadsheetUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold whitespace-nowrap transition"
+                        className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        title="เปิด Google Sheets ในแท็บใหม่"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>เปิด Sheet</span>
+                        <ExternalLink className="w-4 h-4" />
+                        <span className="hidden sm:inline">เปิดชีท</span>
                       </a>
                     )}
                   </div>
                 </div>
               </div>
+
+              {/* Active Sheet Banner if exists */}
+              {config?.spreadsheetUrl && (
+                <div className="p-3.5 bg-emerald-950/60 border border-emerald-500/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-slate-300">Google Sheets ล่าสุด:</span>
+                    <strong className="text-white truncate max-w-xs sm:max-w-md">
+                      {config.spreadsheetTitle || 'Buddy Heal Jai - สถิติงานวิจัย'}
+                    </strong>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (config.spreadsheetUrl) {
+                          await copyToClipboardSafe(config.spreadsheetUrl);
+                          onToast('📋', 'คัดลอกลิงก์ Google Sheets เรียบร้อยแล้ว');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11px] font-medium transition cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>คัดลอกลิงก์</span>
+                    </button>
+                    <a
+                      href={config.spreadsheetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition shadow-xs cursor-pointer"
+                    >
+                      <span>เปิดดู Google Sheets</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* KPI Cards */}
@@ -850,7 +934,7 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    จัดการอีเมลผู้ดูแลระบบหลังบ้าน (Admin Allowlist)
+                    จัดการรายชื่ออีเมลผู้มีสิทธิ์เข้าถึง (Admin Allowlist)
                   </h3>
                   <p className="text-xs text-slate-500">
                     ผู้ดูแลหลัก ({PRIMARY_ADMIN_EMAILS.join(', ')}) และอีเมล Gmail ที่เพิ่มไว้ด้านล่างสามารถเปิดดูและอัปเดต Google Sheets ได้
@@ -907,42 +991,63 @@ export function AdminSheetsView({ onExitAdmin, onToast }: AdminSheetsViewProps) 
       </main>
 
       {/* Explicit Confirmation Modal before Google Sheets Write */}
-      {confirmAction && workbook && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-5 space-y-4">
-            <div className="space-y-1">
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="space-y-1.5">
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center mb-2">
+                <FileSpreadsheet className="w-5 h-5" />
+              </div>
               <h3 className="text-base font-bold text-slate-900">
                 {confirmAction.type === 'create'
-                  ? 'ยืนยันการสร้าง Google Sheets ใหม่'
+                  ? 'ยืนยันการสร้าง Google Sheets ใหม่ทันที'
                   : 'ยืนยันการอัปเดตข้อมูลลง Google Sheets'}
               </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                 {confirmAction.type === 'create'
-                  ? `ระบบจะสร้างไฟล์ Google Sheets ชื่อ "${confirmAction.title}" บนบัญชี Google ของคุณ และเขียนข้อมูลล่าสุดจาก Firebase ทั้งหมด 7 แท็บ`
-                  : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลใหม่ทั้ง 7 แท็บลงในไฟล์ "${confirmAction.spreadsheetTitle}" (${confirmAction.spreadsheetId})`}
+                  ? `ระบบจะสร้างไฟล์ Google Sheets ชื่อ "${confirmAction.title}" ใน Google Drive ของคุณ และเขียนข้อมูลสถิติล่าสุดจาก Firebase ทั้งหมด 7 แท็บอย่างละเอียด`
+                  : `ระบบจะดึงข้อมูลล่าสุดจาก Firebase แล้วเขียนทับข้อมูลทั้ง 7 แท็บลงในไฟล์ "${confirmAction.spreadsheetTitle}" (${confirmAction.spreadsheetId})`}
               </p>
             </div>
 
-            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1 tabular-nums">
-              <p>• บัญชีผู้ใช้งาน: {workbook.summary.totalUsers} บัญชี (Gmail {workbook.summary.gmailUsers} / @bcn.ac.th {workbook.summary.bcnUsers})</p>
-              <p>• บันทึกอารมณ์: {workbook.summary.totalMoodLogs} รายการ</p>
-              <p>• กิจกรรมและการเข้าชม/อุปกรณ์: {workbook.summary.totalAnonEvents} รายการ</p>
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700 space-y-1 tabular-nums">
+              {workbook ? (
+                <>
+                  <p className="font-semibold text-slate-900">สรุปข้อมูลที่จะถูกส่งเข้า Google Sheets:</p>
+                  <p>• บัญชีผู้ใช้งาน: {workbook.summary.totalUsers} บัญชี (Gmail {workbook.summary.gmailUsers} / @bcn.ac.th {workbook.summary.bcnUsers})</p>
+                  <p>• บันทึกอารมณ์: {workbook.summary.totalMoodLogs} รายการ</p>
+                  <p>• กิจกรรม / การเข้าชม / อุปกรณ์: {workbook.summary.totalAnonEvents} รายการ</p>
+                </>
+              ) : (
+                <p className="text-slate-600">กำลังเตรียมส่งข้อมูลสถิติล่าสุดจาก Firebase ทั้ง 7 แท็บเข้าสู่ Google Sheets...</p>
+              )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
+                disabled={syncingSheets}
                 onClick={() => setConfirmAction(null)}
-                className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap transition"
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
+                disabled={syncingSheets}
                 onClick={() => void executeConfirmedSheetAction()}
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap transition"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                ยืนยันดำเนินการอัปเดต
+                {syncingSheets ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>กำลังเขียนข้อมูลลงชีท...</span>
+                  </>
+                ) : confirmAction.type === 'create' ? (
+                  'ยืนยันสร้าง Google Sheets ทันที'
+                ) : (
+                  'ยืนยันอัปเดต Google Sheets ทันที'
+                )}
               </button>
             </div>
           </div>

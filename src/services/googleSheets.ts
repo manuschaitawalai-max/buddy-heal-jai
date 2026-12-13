@@ -759,7 +759,7 @@ export async function createMasterAnalyticsSpreadsheet(
   title: string,
   workbook: MasterAnalyticsWorkbook
 ): Promise<{ spreadsheetId: string; spreadsheetUrl: string; title: string }> {
-  const cleanTitle = title.trim() || `Buddy Heal Jai - สถิติหลังบ้าน (${formatThaiDateTime(Date.now())})`;
+  const cleanTitle = title.trim() || `Buddy Heal Jai - สถิติงานวิจัย (${formatThaiDateTime(Date.now())})`;
 
   const createPayload = {
     properties: {

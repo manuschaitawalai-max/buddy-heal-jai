@@ -1758,6 +1758,13 @@ export default function App() {
     setIsAdminRoute(false);
   }, []);
 
+  const handleOpenAdmin = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', '/admin');
+    }
+    setIsAdminRoute(true);
+  }, []);
+
   if (isAdminRoute) {
     return (
       <>
@@ -1784,6 +1791,7 @@ export default function App() {
         gateStage={gateStage}
         onOpenAuth={() => setAuthModalOpen(true)}
         onToggleSound={handleToggleSound}
+        onOpenAdmin={handleOpenAdmin}
       />
 
       <main
@@ -1798,6 +1806,7 @@ export default function App() {
             onGoogleSignIn={handleGoogleSignIn}
             onSendPasswordReset={handleSendPasswordReset}
             onContinueAsGuest={handleContinueAsGuest}
+            onOpenAdmin={handleOpenAdmin}
           />
         ) : gateStage === 'pretest' ? (
           <StressPreTestGate
@@ -1907,6 +1916,7 @@ export default function App() {
                 onSubmitTestFeedback={handleSubmitTestFeedback}
                 onDeleteEntireAccount={handleDeleteEntireAccount}
                 onToast={showToast}
+                onOpenSheets={handleOpenAdmin}
               />
             )}
           </>
