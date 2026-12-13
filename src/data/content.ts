@@ -436,11 +436,11 @@ export const STRESS_QUESTIONS = [
 ];
 
 export const STRESS_SCALE_LABELS = [
-  { val: 0, text: 'ไม่เลย (0)' },
-  { val: 1, text: 'แทบจะไม่มี (1)' },
-  { val: 2, text: 'มีบางครั้ง (2)' },
-  { val: 3, text: 'ค่อนข้างบ่อย (3)' },
-  { val: 4, text: 'บ่อยมาก (4)' },
+  { val: 0, text: 'ไม่เลย' },
+  { val: 1, text: 'แทบจะไม่มี' },
+  { val: 2, text: 'มีบางครั้ง' },
+  { val: 3, text: 'ค่อนข้างบ่อย' },
+  { val: 4, text: 'บ่อยมาก' },
 ];
 
 export const ASSESSMENT2_QUESTIONS = [
